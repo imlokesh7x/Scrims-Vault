@@ -97,17 +97,16 @@ object ResultCardGenerator {
 
         // ---- Header ----
         var textX = 64f
-        if (!settings.teamLogoPath.isNullOrBlank()) {
-            val f = File(settings.teamLogoPath)
-            if (f.exists()) {
-                BitmapFactory.decodeFile(f.absolutePath)?.let { logo ->
-                    val frame = RectF(58f, 54f, 174f, 170f)
-                    canvas.drawRoundRect(frame, 24f, 24f, cardBg)
-                    canvas.drawBitmap(logo, null, RectF(66f, 62f, 166f, 162f), null)
-                    logo.recycle()
-                    textX = 200f
-                }
-            }
+        val logoBitmap = settings.teamLogoPath?.let { File(it) }?.takeIf { it.exists() }?.let {
+            BitmapFactory.decodeFile(it.absolutePath)
+        } ?: BitmapFactory.decodeResource(context.resources, com.example.R.drawable.scrim_vault_icon_1798376046440)
+        logoBitmap?.let { logo ->
+            val frame = RectF(58f, 54f, 174f, 170f)
+            canvas.drawRoundRect(frame, 24f, 24f, cardBg)
+            canvas.drawRoundRect(frame, 24f, 24f, cardStroke)
+            canvas.drawBitmap(logo, null, RectF(66f, 62f, 166f, 162f), null)
+            logo.recycle()
+            textX = 200f
         }
 
         canvas.drawText(lobby.teamName.ifBlank { settings.defaultTeamName.ifBlank { "FREE FIRE SQUAD" } }, textX, 108f, whiteBold)
@@ -236,12 +235,12 @@ object ResultCardGenerator {
         // Financial footer strip if set
         val footerY = height - 60f
         val prizeStr = if (lobby.prizeWon > 0 || lobby.entryFee > 0) {
-            "Prize ${ScoringAndAnalytics.formatCurrency(lobby.prizeWon)} (Net ${ScoringAndAnalytics.formatCurrency(lobby.netProfit)})   •   "
+            "Prize ${ScoringAndAnalytics.formatCurrency(lobby.prizeWon, settings.currencySymbol)} (Net ${ScoringAndAnalytics.formatCurrency(lobby.netProfit, settings.currencySymbol)})   •   "
         } else ""
-        canvas.drawText("${prizeStr}Tracked offline with ScrimVault FF", 64f, footerY, Paint(subText).apply { textSize = 21f })
+        canvas.drawText("${prizeStr}Tracked offline with FF Scrim Log", 64f, footerY, Paint(subText).apply { textSize = 21f })
 
         val dir = File(context.cacheDir, "exports").apply { mkdirs() }
-        val file = File(dir, "ScrimVault_${ScoringAndAnalytics.sanitizeFolderName(lobby.lobbyName)}.png")
+        val file = File(dir, "FF_Scrim_Log_${ScoringAndAnalytics.sanitizeFolderName(lobby.lobbyName)}.png")
         FileOutputStream(file).use { bitmap.compress(Bitmap.CompressFormat.PNG, 96, it) }
         bitmap.recycle()
         file

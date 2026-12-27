@@ -140,9 +140,13 @@ class DynamicIslandOverlayService : Service() {
     }
 
     private fun buildMinimalNotification(): Notification {
+        val logoBitmap = runCatching {
+            android.graphics.BitmapFactory.decodeResource(resources, com.example.R.drawable.scrim_vault_icon_1798376046440)
+        }.getOrNull()
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_menu_view)
-            .setContentTitle("ScrimVault Live Pill Active")
+            .setLargeIcon(logoBitmap)
+            .setContentTitle("FF Scrim Log Pill Active")
             .setContentText("Tap pill near camera cutout to quick-log")
             .setPriority(NotificationCompat.PRIORITY_MIN)
             .setOngoing(true)
@@ -183,14 +187,16 @@ class DynamicIslandOverlayService : Service() {
             elevation = dp(8f).toFloat()
         }
 
-        val dot = View(this).apply {
-            val size = dp(7f)
+        val logoView = android.widget.ImageView(this).apply {
+            val size = dp(16f)
             layoutParams = LinearLayout.LayoutParams(size, size).apply {
-                marginEnd = dp(7f)
+                marginEnd = dp(6f)
             }
+            setImageResource(com.example.R.drawable.scrim_vault_icon_1798376046440)
+            scaleType = android.widget.ImageView.ScaleType.CENTER_CROP
+            clipToOutline = true
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
-                setColor(Color.parseColor("#FF6D00"))
             }
         }
         val label = TextView(this).apply {
@@ -200,7 +206,7 @@ class DynamicIslandOverlayService : Service() {
             typeface = Typeface.DEFAULT_BOLD
             isSingleLine = true
         }
-        pill.addView(dot)
+        pill.addView(logoView)
         pill.addView(label)
 
         // ---- Expanded Material 3 Floating Card ----
@@ -436,7 +442,7 @@ class DynamicIslandOverlayService : Service() {
         collapsedView = pill
         expandedView = card
         layoutParams = params
-        pillStatusDot = dot
+        pillStatusDot = null
         pillLabelText = label
         expTitleText = titleTv
         expSubtitleText = subTv

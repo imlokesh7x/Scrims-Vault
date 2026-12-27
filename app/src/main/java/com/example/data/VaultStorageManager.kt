@@ -159,7 +159,7 @@ class VaultStorageManager(private val context: Context) {
         File(internalRootDir, relativeDir).deleteRecursively()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             runCatching {
-                val targetPrefix = "Documents/ScrimVault_FF/$relativeDir"
+                val targetPrefix = "Documents/FF_Scrim_Log/$relativeDir"
                 val uri = MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
                 context.contentResolver.delete(
                     uri,
@@ -217,15 +217,15 @@ class VaultStorageManager(private val context: Context) {
             lastAutoSaveMillis = settings.lastAutoSaveMillis,
             safConnected = !settings.storageTreeUri.isNullOrBlank(),
             statusMessage = if (!settings.storageTreeUri.isNullOrBlank()) {
-                "Synced via SAF Folder + Documents/ScrimVault_FF"
+                "Synced via SAF Folder + Documents/FF_Scrim_Log"
             } else {
-                "Synced to Documents/ScrimVault_FF (MediaStore)"
+                "Synced to Documents/FF_Scrim_Log (MediaStore)"
             }
         )
     }
 
     /**
-     * Scans Documents/ScrimVault_FF (MediaStore + SAF Tree if connected + legacy Documents dir)
+     * Scans Documents/FF_Scrim_Log (plus legacy Documents/ScrimVault_FF for zero-loss migration)
      * to seamlessly restore lobbies, matches, screenshots, and settings after a fresh reinstall.
      */
     suspend fun restoreFromDeviceStorage(
@@ -234,9 +234,9 @@ class VaultStorageManager(private val context: Context) {
         val recoveredLobbies = linkedMapOf<String, ScrimLobby>()
         var recoveredSettings: AppSettings? = null
         var screenshotsRecovered = 0
-        var sourceLabel = "Documents/ScrimVault_FF"
+        var sourceLabel = "Documents/FF_Scrim_Log"
 
-        // 1. Check MediaStore Documents/ScrimVault_FF/
+        // 1. Check MediaStore Documents/FF_Scrim_Log/ and legacy Documents/ScrimVault_FF/
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             runCatching {
                 val collection = MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
@@ -248,8 +248,8 @@ class VaultStorageManager(private val context: Context) {
                 context.contentResolver.query(
                     collection,
                     projection,
-                    "${MediaStore.Files.FileColumns.RELATIVE_PATH} LIKE ?",
-                    arrayOf("Documents/ScrimVault_FF/%"),
+                    "${MediaStore.Files.FileColumns.RELATIVE_PATH} LIKE ? OR ${MediaStore.Files.FileColumns.RELATIVE_PATH} LIKE ?",
+                    arrayOf("Documents/FF_Scrim_Log/%", "Documents/ScrimVault_FF/%"),
                     null
                 )?.use { cursor ->
                     val idCol = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns._ID)
@@ -284,7 +284,10 @@ class VaultStorageManager(private val context: Context) {
                                 }
                             }
                             name.endsWith(".webp") || name.endsWith(".jpg") || name.endsWith(".png") -> {
-                                val subDir = relPath.removePrefix("Documents/ScrimVault_FF/").trim('/')
+                                val subDir = relPath
+                                    .removePrefix("Documents/FF_Scrim_Log/")
+                                    .removePrefix("Documents/ScrimVault_FF/")
+                                    .trim('/')
                                 val dest = File(File(internalRootDir, subDir).apply { mkdirs() }, name)
                                 context.contentResolver.openInputStream(itemUri)?.use { input ->
                                     FileOutputStream(dest).use { output -> input.copyTo(output) }
@@ -311,10 +314,10 @@ class VaultStorageManager(private val context: Context) {
 
         // 3. Legacy direct Documents scan if nothing found yet (Android 9 or older)
         if (recoveredLobbies.isEmpty()) {
-            val legacyDir = File(
-                Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS),
-                "ScrimVault_FF"
-            )
+            val legacyDir = listOf("FF_Scrim_Log", "ScrimVault_FF")
+                .map { File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS), it) }
+                .firstOrNull { it.exists() }
+                ?: File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS), "FF_Scrim_Log")
             if (legacyDir.exists()) {
                 legacyDir.walkTopDown().filter { it.isFile }.forEach { f ->
                     when (f.name) {
@@ -431,7 +434,7 @@ class VaultStorageManager(private val context: Context) {
         settings: AppSettings
     ): File = withContext(Dispatchers.IO) {
         val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.ENGLISH).format(Date())
-        val fileName = "ScrimVault_FF_Backup_$stamp.json"
+        val fileName = "FF_Scrim_Log_Backup_$stamp.json"
         val json = backupAdapter.toJson(BackupPayload(1, System.currentTimeMillis(), settings, lobbies))
         val outFile = File(internalShareDir, fileName)
         outFile.writeText(json)
@@ -444,7 +447,7 @@ class VaultStorageManager(private val context: Context) {
         settings: AppSettings
     ): File = withContext(Dispatchers.IO) {
         val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.ENGLISH).format(Date())
-        val fileName = "ScrimVault_FF_Backup_$stamp.zip"
+        val fileName = "FF_Scrim_Log_Backup_$stamp.zip"
         val zipFile = File(internalShareDir, fileName)
         ZipOutputStream(FileOutputStream(zipFile)).use { zos ->
             val payloadJson = backupAdapter.toJson(BackupPayload(1, System.currentTimeMillis(), settings, lobbies))
@@ -480,15 +483,120 @@ class VaultStorageManager(private val context: Context) {
         val mime = context.contentResolver.getType(uri) ?: ""
         val name = uri.lastPathSegment ?: ""
         context.contentResolver.openInputStream(uri)?.use { stream ->
-            if (mime.contains("zip") || name.endsWith(".zip", ignoreCase = true)) {
-                importFromZipStream(stream)
-            } else {
-                val text = stream.bufferedReader().readText()
-                runCatching { backupAdapter.fromJson(text) }.getOrNull()
-                    ?: lobbyFromJson(text)?.let { BackupPayload(1, System.currentTimeMillis(), AppSettings(), listOf(it)) }
+            when {
+                mime.contains("spreadsheetml") || name.endsWith(".xlsx", ignoreCase = true) -> {
+                    importFromXlsxStream(stream)
+                }
+                mime.contains("zip") || name.endsWith(".zip", ignoreCase = true) -> {
+                    importFromZipStream(stream)
+                }
+                else -> {
+                    val text = stream.bufferedReader().readText()
+                    runCatching { backupAdapter.fromJson(text) }.getOrNull()
+                        ?: lobbyFromJson(text)?.let { BackupPayload(1, System.currentTimeMillis(), AppSettings(), listOf(it)) }
+                }
             }
         }
     }
+
+    private fun importFromXlsxStream(stream: InputStream): BackupPayload? {
+        var sheet3Xml: String? = null
+        var sharedStringsXml: String? = null
+        runCatching {
+            ZipInputStream(stream).use { zis ->
+                var entry = zis.nextEntry
+                while (entry != null) {
+                    when (entry.name) {
+                        "xl/worksheets/sheet3.xml" -> sheet3Xml = String(zis.readBytes(), Charsets.UTF_8)
+                        "xl/sharedStrings.xml" -> sharedStringsXml = String(zis.readBytes(), Charsets.UTF_8)
+                    }
+                    zis.closeEntry()
+                    entry = zis.nextEntry
+                }
+            }
+        }
+        val xml = sheet3Xml ?: return null
+        val sharedStrings = mutableListOf<String>()
+        sharedStringsXml?.let { ss ->
+            val tRegex = Regex("<t[^>]*>(.*?)</t>", RegexOption.DOT_MATCHES_ALL)
+            tRegex.findAll(ss).forEach { m ->
+                sharedStrings.add(unescapeXml(m.groupValues[1]))
+            }
+        }
+
+        val rowRegex = Regex("<row[^>]*>(.*?)</row>", RegexOption.DOT_MATCHES_ALL)
+        val cellRegex = Regex("<c\\b([^>]*)>(.*?)</c>", RegexOption.DOT_MATCHES_ALL)
+        val inlineRegex = Regex("<t[^>]*>(.*?)</t>", RegexOption.DOT_MATCHES_ALL)
+        val valRegex = Regex("<v>(.*?)</v>", RegexOption.DOT_MATCHES_ALL)
+
+        val rows = rowRegex.findAll(xml).map { rMatch ->
+            cellRegex.findAll(rMatch.groupValues[1]).map { cMatch ->
+                val attrs = cMatch.groupValues[1]
+                val body = cMatch.groupValues[2]
+                when {
+                    attrs.contains("t=\"inlineStr\"") -> unescapeXml(inlineRegex.find(body)?.groupValues?.get(1).orEmpty())
+                    attrs.contains("t=\"s\"") -> {
+                        val idx = valRegex.find(body)?.groupValues?.get(1)?.toIntOrNull() ?: -1
+                        sharedStrings.getOrNull(idx).orEmpty()
+                    }
+                    else -> unescapeXml(valRegex.find(body)?.groupValues?.get(1).orEmpty())
+                }
+            }.toList()
+        }.toList()
+
+        if (rows.size < 2) return null
+        val grouped = linkedMapOf<String, MutableList<ScrimMatch>>()
+        val meta = linkedMapOf<String, Triple<String, String, String>>()
+        rows.drop(1).forEach { cols ->
+            if (cols.size < 8) return@forEach
+            val dateIso = cols.getOrNull(0)?.takeIf { it.matches(Regex("\\d{4}-\\d{2}-\\d{2}")) } ?: return@forEach
+            val lobbyName = cols.getOrNull(1).orEmpty().ifBlank { "Imported Lobby" }
+            val teamName = cols.getOrNull(2).orEmpty().ifBlank { "My Squad" }
+            val matchNo = cols.getOrNull(3)?.toDoubleOrNull()?.toInt() ?: 1
+            val mapName = cols.getOrNull(4).orEmpty().ifBlank { "Bermuda" }
+            val rank = cols.getOrNull(5)?.toDoubleOrNull()?.toInt()?.coerceIn(1, 12) ?: 12
+            val kills = cols.getOrNull(6)?.toDoubleOrNull()?.toInt()?.coerceAtLeast(0) ?: 0
+            val placePts = cols.getOrNull(7)?.toDoubleOrNull()?.toInt() ?: 0
+            val killPts = cols.getOrNull(8)?.toDoubleOrNull()?.toInt() ?: kills
+            val totalPts = cols.getOrNull(9)?.toDoubleOrNull()?.toInt() ?: (placePts + killPts)
+            val notes = cols.getOrNull(10).orEmpty()
+            val key = "$dateIso|$lobbyName|$teamName"
+            val lobbyId = java.util.UUID.nameUUIDFromBytes(key.toByteArray()).toString()
+            meta.putIfAbsent(lobbyId, Triple(dateIso, lobbyName, teamName))
+            grouped.getOrPut(lobbyId) { mutableListOf() }.add(
+                ScrimMatch(
+                    lobbyId = lobbyId,
+                    matchNumber = matchNo,
+                    mapName = mapName,
+                    rank = rank,
+                    kills = kills,
+                    placementPoints = placePts,
+                    killPoints = killPts,
+                    totalPoints = totalPts,
+                    notes = notes
+                )
+            )
+        }
+        if (grouped.isEmpty()) return null
+        val importedLobbies = grouped.map { (id, matches) ->
+            val (dateIso, lobbyName, teamName) = meta[id]!!
+            ScrimLobby(
+                id = id,
+                dateIso = dateIso,
+                lobbyName = lobbyName,
+                teamName = teamName,
+                matches = matches.sortedBy { it.matchNumber }
+            )
+        }
+        return BackupPayload(1, System.currentTimeMillis(), AppSettings(), importedLobbies)
+    }
+
+    private fun unescapeXml(raw: String): String = raw
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&apos;", "'")
+        .replace("&amp;", "&")
 
     private fun importFromZipStream(stream: InputStream): BackupPayload? {
         var masterPayload: BackupPayload? = null
@@ -535,7 +643,7 @@ class VaultStorageManager(private val context: Context) {
 
     suspend fun exportCsv(lobbies: List<ScrimLobby>, label: String, settings: AppSettings): File = withContext(Dispatchers.IO) {
         val safeLabel = ScoringAndAnalytics.sanitizeFolderName(label)
-        val fileName = "ScrimVault_FF_${safeLabel}.csv"
+        val fileName = "FF_Scrim_Log_${safeLabel}.csv"
         val csvFile = File(internalShareDir, fileName)
         val sb = StringBuilder()
         sb.appendLine("Date,Lobby,TeamName,Organizer,Slot,Time,Standing,Top4Prize,EntryFee_INR,PrizeWon_INR,MatchNo,Map,Rank,Kills,PlacementPts,KillPts,TotalPts,Notes")
@@ -607,10 +715,10 @@ class VaultStorageManager(private val context: Context) {
         bytes: ByteArray,
         storageTreeUri: String?
     ) {
-        // 1. Always write cleanly into Documents/ScrimVault_FF/... using zero-permission MediaStore (API 29+)
+        // 1. Always write cleanly into Documents/FF_Scrim_Log/... using zero-permission MediaStore (API 29+)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             runCatching {
-                val fullRelPath = "Documents/ScrimVault_FF/$relativeDir/"
+                val fullRelPath = "Documents/FF_Scrim_Log/$relativeDir/"
                 val collection = MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
                 val existingUri = findMediaStoreFile(collection, fullRelPath, fileName)
                 val targetUri = existingUri ?: run {
@@ -629,7 +737,7 @@ class VaultStorageManager(private val context: Context) {
             runCatching {
                 val targetDir = File(
                     Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS),
-                    "ScrimVault_FF/$relativeDir"
+                    "FF_Scrim_Log/$relativeDir"
                 ).apply { mkdirs() }
                 FileOutputStream(File(targetDir, fileName)).use { it.write(bytes) }
             }

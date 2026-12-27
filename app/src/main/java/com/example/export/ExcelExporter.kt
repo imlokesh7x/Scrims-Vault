@@ -30,14 +30,14 @@ object ExcelExporter {
         val safeLabel = ScoringAndAnalytics.sanitizeFolderName(label)
         val stamp = SimpleDateFormat("yyyyMMdd_HHmm", Locale.ENGLISH).format(Date())
         val outDir = File(context.cacheDir, "exports").apply { mkdirs() }
-        val file = File(outDir, "ScrimVault_FF_${safeLabel}_$stamp.xlsx")
+        val file = File(outDir, "FF_Scrim_Log_${safeLabel}_$stamp.xlsx")
 
         val stats = ScoringAndAnalytics.computePeriodStats(label, lobbies, settings.scoring)
         val teamTitle = lobbies.map { it.teamName }.distinct().joinToString(", ")
             .ifBlank { settings.defaultTeamName.ifBlank { "Free Fire Squad" } }
 
         val summaryRows = listOf(
-            listOf<Any>("ScrimVault FF — Esports Report", ""),
+            listOf<Any>("FF Scrim Log — Esports Report", ""),
             listOf("Scope / Label", label),
             listOf("Team Name(s)", teamTitle),
             listOf("Exported At", SimpleDateFormat("dd MMM yyyy hh:mm a", Locale.ENGLISH).format(Date())),

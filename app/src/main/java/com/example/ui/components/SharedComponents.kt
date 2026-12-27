@@ -24,12 +24,13 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ArrowDownward
-import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.ArrowDropDown
+import androidx.compose.material.icons.rounded.ArrowDropUp
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Landscape
+import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.SportsEsports
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -171,41 +172,73 @@ fun DeltaPillBadge(
     decimals: Int = 1,
     suffix: String = ""
 ) {
+    val isDark = MaterialTheme.colorScheme.background.let { (it.red + it.green + it.blue) / 3f < 0.4f }
+    val shape = RoundedCornerShape(12.dp)
     if (abs(delta.delta) < 0.01) {
         Surface(
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            shape = RoundedCornerShape(50)
+            shape = shape,
+            modifier = Modifier.border(0.8.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f), shape)
         ) {
-            Text(
-                text = "$label 0$suffix",
-                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            Row(
+                modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Remove,
+                    contentDescription = "No change",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(13.dp)
+                )
+                Text(
+                    text = "$label 0$suffix",
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontWeight = FontWeight.Medium,
+                        fontFeatureSettings = "tnum"
+                    ),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1
+                )
+            }
         }
         return
     }
     val good = delta.isPositiveOutcome
-    val fg = if (good) PerfHigh else PerfLow
-    val bg = fg.copy(alpha = 0.14f)
+    val fg = when {
+        good && isDark -> Color(0xFF6EE7B7)
+        good -> Color(0xFF0F766E)
+        isDark -> Color(0xFFFCA5A5)
+        else -> Color(0xFFC62828)
+    }
+    val bg = when {
+        good && isDark -> Color(0xFF0F2D27)
+        good -> Color(0xFFE0F7F4)
+        isDark -> Color(0xFF341819)
+        else -> Color(0xFFFEECEB)
+    }
     val sign = if (delta.delta > 0) "+" else ""
     val numText = if (decimals == 0) "${delta.delta.toInt()}" else "%.${decimals}f".format(Locale.ENGLISH, delta.delta)
-    Surface(color = bg, shape = RoundedCornerShape(50)) {
+    Surface(
+        color = bg,
+        shape = shape,
+        modifier = Modifier.border(0.9.dp, fg.copy(alpha = 0.3f), shape)
+    ) {
         Row(
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(3.dp)
+            horizontalArrangement = Arrangement.spacedBy(2.dp)
         ) {
             Icon(
-                imageVector = if (delta.delta > 0) Icons.Rounded.ArrowUpward else Icons.Rounded.ArrowDownward,
-                contentDescription = null,
+                imageVector = if (delta.delta > 0) Icons.Rounded.ArrowDropUp else Icons.Rounded.ArrowDropDown,
+                contentDescription = if (delta.delta > 0) "Up" else "Down",
                 tint = fg,
-                modifier = Modifier.size(11.dp)
+                modifier = Modifier.size(18.dp)
             )
             Text(
                 text = "$label $sign$numText$suffix",
                 style = MaterialTheme.typography.labelSmall.copy(
-                    fontWeight = FontWeight.SemiBold,
+                    fontWeight = FontWeight.Bold,
                     fontFeatureSettings = "tnum"
                 ),
                 color = fg,

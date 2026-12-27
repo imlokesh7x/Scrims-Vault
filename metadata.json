@@ -1,6 +1,6 @@
 {
-  "name": "ScrimVault FF",
-  "description": "Free Fire esports scrims management, interactive calendar, uninstall-safe storage vault, live notification & Dynamic Island tracker, and performance analytics.",
+  "name": "FF Scrim Log",
+  "description": "Free Fire esports scrims logbook, Pixel UI calendar, uninstall-safe storage vault, live notification & Dynamic Island tracker, PDF/Excel reports, and performance analytics.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

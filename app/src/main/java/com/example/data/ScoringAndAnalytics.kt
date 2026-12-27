@@ -42,11 +42,11 @@ object ScoringAndAnalytics {
         return runCatching { LocalDate.parse(dateIso).format(displayDayFormatter) }.getOrDefault(dateIso)
     }
 
-    fun formatCurrency(amount: Double): String {
+    fun formatCurrency(amount: Double, symbol: String = "₹"): String {
         return if (amount % 1.0 == 0.0) {
-            "₹${amount.toLong()}"
+            "$symbol${amount.toLong()}"
         } else {
-            "₹%.2f".format(Locale.ENGLISH, amount)
+            "$symbol%.2f".format(Locale.ENGLISH, amount)
         }
     }
 
@@ -274,7 +274,7 @@ object ScoringAndAnalytics {
         }
         val score = computeLogicalScore(lobby.matches, config)
         appendLine("Performance Index: *${"%.1f".format(Locale.ENGLISH, score)}/100*")
-        appendLine("_Tracked offline with ScrimVault FF_")
+        appendLine("_Tracked offline with FF Scrim Log_")
     }
 
     fun generateDayWhatsAppText(
@@ -299,6 +299,6 @@ object ScoringAndAnalytics {
         if (stats.totalPrizeWon > 0 || stats.totalEntryFees > 0) {
             appendLine("Prize Won: ${formatCurrency(stats.totalPrizeWon)} | Net: *${formatCurrency(stats.netProfit)}*")
         }
-        appendLine("_Tracked offline with ScrimVault FF_")
+        appendLine("_Tracked offline with FF Scrim Log_")
     }
 }

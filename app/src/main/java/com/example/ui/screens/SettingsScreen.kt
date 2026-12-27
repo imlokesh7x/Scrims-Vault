@@ -9,6 +9,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -49,6 +51,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.InputChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -116,6 +119,7 @@ fun SettingsScreen(
     var pendingImportUri by remember { mutableStateOf<Uri?>(null) }
     var showScoringDialog by remember { mutableStateOf(false) }
     var showMapPresetsDialog by remember { mutableStateOf(false) }
+    var showSlotsDialog by remember { mutableStateOf(false) }
 
     val logoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) onUpdateLogo(uri)
@@ -264,9 +268,14 @@ fun SettingsScreen(
         // ---- Default Daily Lobby Slots & Editable Map Rotation Presets ----
         item {
             SettingsCard(title = "Daily Slots & Map Presets", icon = Icons.Rounded.SportsEsports) {
-                SettingSwitchRow("Show Default Slots (3 PM • 6 PM • 9 PM)", settings.autoShowDailySlots) { v ->
+                SettingSwitchRow("Show Default Slots on Home Calendar", settings.autoShowDailySlots) { v ->
                     onUpdateSettings { it.copy(autoShowDailySlots = v) }
                 }
+                Text(
+                    settings.dailySlots.joinToString(" • ") { "${it.timeLabel} (${it.matchCount}M)" },
+                    style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold, fontFeatureSettings = "tnum"),
+                    color = MaterialTheme.colorScheme.primary
+                )
                 Text(
                     "6M Lobby: " + settings.mapPresets.sixMatchMaps.mapIndexed { i, m -> "M${i + 1} $m" }.joinToString(" • "),
                     style = MaterialTheme.typography.bodySmall,
@@ -277,11 +286,19 @@ fun SettingsScreen(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                FilledTonalButton(
-                    onClick = { showMapPresetsDialog = true },
-                    modifier = Modifier.fillMaxWidth().testTag("settings_edit_map_presets_button")
-                ) {
-                    Text("Edit 6-Match & 4-Match Map Presets")
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilledTonalButton(
+                        onClick = { showSlotsDialog = true },
+                        modifier = Modifier.weight(1f).testTag("settings_customize_slots_button")
+                    ) {
+                        Text("Customize Slots")
+                    }
+                    OutlinedButton(
+                        onClick = { showMapPresetsDialog = true },
+                        modifier = Modifier.weight(1f).testTag("settings_edit_map_presets_button")
+                    ) {
+                        Text("Edit Maps")
+                    }
                 }
             }
         }
@@ -444,9 +461,9 @@ fun SettingsScreen(
             }
         }
 
-        // ---- Persistent Storage Vault & Backup/Export ----
+        // ---- Persistent Storage Vault & Simplified Backup / Export Actions ----
         item {
-            SettingsCard(title = "Persistent Storage & Backups", icon = Icons.Rounded.CloudDone) {
+            SettingsCard(title = "Vault Storage & Backups", icon = Icons.Rounded.CloudDone) {
                 Text(storageHealth.displayPath, style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold))
                 Text(
                     "Used: $storageFormatted (${storageHealth.totalFilesCount} files) • Last save: $lastSavedText",
@@ -457,61 +474,92 @@ fun SettingsScreen(
                     FilledTonalButton(onClick = onForceSave, modifier = Modifier.weight(1f)) {
                         Icon(Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("Force Save")
+                        Text("Save Now")
                     }
                     OutlinedButton(onClick = { folderPicker.launch(null) }, modifier = Modifier.weight(1f)) {
                         Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("Change Folder")
+                        Text("Folder")
                     }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(onClick = onRestoreFromStorage, modifier = Modifier.weight(1f)) {
                         Icon(Icons.Rounded.Restore, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("Restore Vault")
-                    }
-                    OutlinedButton(
-                        onClick = { importPicker.launch(arrayOf("application/json", "application/zip", "*/*")) },
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Icon(Icons.Rounded.Upload, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Import")
+                        Text("Restore")
                     }
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilledTonalButton(onClick = onExportBackupJson, modifier = Modifier.weight(1f)) {
-                        Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text(".JSON")
+
+                StorageActionHintRow(
+                    icon = Icons.Rounded.Upload,
+                    title = "Import Backup",
+                    hint = "Supports .json, .zip, and .xlsx backups",
+                    buttonLabel = "Import",
+                    testTag = "settings_import_button",
+                    onClick = {
+                        importPicker.launch(
+                            arrayOf(
+                                "application/json",
+                                "application/zip",
+                                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                                "*/*"
+                            )
+                        )
                     }
-                    FilledTonalButton(onClick = onExportBackupZip, modifier = Modifier.weight(1f)) {
-                        Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text(".ZIP")
-                    }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = onOpenPdfStudio, modifier = Modifier.weight(1f)) {
-                        Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("PDF Studio")
-                    }
-                    FilledTonalButton(onClick = onExportExcelAll, modifier = Modifier.weight(1f).testTag("settings_export_excel_button")) {
-                        Icon(Icons.Rounded.TableChart, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Excel (.xlsx)")
-                    }
-                }
-                OutlinedButton(onClick = onExportCsvAll, modifier = Modifier.fillMaxWidth()) {
-                    Icon(Icons.Rounded.TableChart, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("Export CSV Spreadsheet")
-                }
+                )
+                StorageActionHintRow(
+                    icon = Icons.Rounded.TableChart,
+                    title = "Export to Excel",
+                    hint = "Saves directly as an Excel (.xlsx) spreadsheet with Summary, Lobbies & Matches",
+                    buttonLabel = ".XLSX",
+                    testTag = "settings_export_excel_button",
+                    onClick = onExportExcelAll
+                )
+                StorageActionHintRow(
+                    icon = Icons.Rounded.Download,
+                    title = "Backup (.zip)",
+                    hint = "Full vault folder backup including all match screenshots",
+                    buttonLabel = ".ZIP",
+                    testTag = "settings_export_zip_button",
+                    onClick = onExportBackupZip
+                )
+                StorageActionHintRow(
+                    icon = Icons.Rounded.Download,
+                    title = "Export Data (.json)",
+                    hint = "Lightweight backup of lobbies, matches & settings (no images)",
+                    buttonLabel = ".JSON",
+                    testTag = "settings_export_json_button",
+                    onClick = onExportBackupJson
+                )
+                StorageActionHintRow(
+                    icon = Icons.Rounded.PictureAsPdf,
+                    title = "PDF Export Studio",
+                    hint = "Formatted report with logo, KPIs, embedded charts & match tables",
+                    buttonLabel = "PDF",
+                    testTag = "settings_pdf_studio_button",
+                    onClick = onOpenPdfStudio
+                )
+                StorageActionHintRow(
+                    icon = Icons.Rounded.TableChart,
+                    title = "Export CSV Table",
+                    hint = "Plain .csv rows compatible with Google Sheets & Excel",
+                    buttonLabel = ".CSV",
+                    testTag = "settings_export_csv_button",
+                    onClick = onExportCsvAll
+                )
             }
         }
         item { Spacer(Modifier.height(12.dp)) }
+    }
+
+    if (showSlotsDialog) {
+        DefaultSlotsEditorDialog(
+            slots = settings.dailySlots,
+            onSave = { updated ->
+                onUpdateSettings { it.copy(dailySlots = updated) }
+                showSlotsDialog = false
+                onShowMessage("Default daily slots updated")
+            },
+            onDismiss = { showSlotsDialog = false }
+        )
     }
 
     if (showMapPresetsDialog) {
@@ -542,7 +590,7 @@ fun SettingsScreen(
         AlertDialog(
             onDismissRequest = { pendingImportUri = null },
             title = { Text("Import Backup Mode") },
-            text = { Text("Choose how to import this ScrimVault FF backup:") },
+            text = { Text("Choose how to import this FF Scrim Log backup:") },
             confirmButton = {
                 TextButton(onClick = {
                     pendingImportUri = null
@@ -760,6 +808,174 @@ private fun MapPresetsEditorDialog(
                 )
             }) { Text("Save Presets") }
         },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+    )
+}
+
+@Composable
+private fun StorageActionHintRow(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    title: String,
+    hint: String,
+    buttonLabel: String,
+    testTag: String,
+    onClick: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                Text(title, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold))
+                Text(hint, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            FilledTonalButton(
+                onClick = onClick,
+                shape = RoundedCornerShape(50),
+                modifier = Modifier.testTag(testTag)
+            ) {
+                Text(buttonLabel, fontWeight = FontWeight.Bold)
+            }
+        }
+    }
+}
+
+@Composable
+private fun DefaultSlotsEditorDialog(
+    slots: List<com.example.data.DailyLobbySlotPreset>,
+    onSave: (List<com.example.data.DailyLobbySlotPreset>) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var draftSlots by remember { mutableStateOf(slots) }
+    var newTimeInput by remember { mutableStateOf("") }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Customize Default Slots") },
+        text = {
+            LazyColumn(
+                modifier = Modifier.height(380.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                item {
+                    Text(
+                        "All three default slots start equal at 6 matches. Change any slot to 4M, 6M, or add custom times.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                items(draftSlots.size) { idx ->
+                    val slot = draftSlots[idx]
+                    val pal = com.example.ui.theme.lobbyAccentPalette(slot.accentKey, slot.timeLabel)
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = pal.container,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(slot.lobbyTitle, style = MaterialTheme.typography.titleSmall, color = pal.primary)
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Switch(
+                                        checked = slot.enabled,
+                                        onCheckedChange = { on ->
+                                            draftSlots = draftSlots.toMutableList().also {
+                                                it[idx] = slot.copy(enabled = on)
+                                            }
+                                        }
+                                    )
+                                    if (draftSlots.size > 1) {
+                                        IconButton(onClick = {
+                                            draftSlots = draftSlots.filterIndexed { i, _ -> i != idx }
+                                        }) {
+                                            Icon(Icons.Rounded.Close, contentDescription = "Remove slot", modifier = Modifier.size(16.dp))
+                                        }
+                                    }
+                                }
+                            }
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text("Matches:", style = MaterialTheme.typography.labelSmall)
+                                listOf(4, 6, 8).forEach { count ->
+                                    FilterChip(
+                                        selected = slot.matchCount == count,
+                                        onClick = {
+                                            draftSlots = draftSlots.toMutableList().also {
+                                                it[idx] = slot.copy(matchCount = count)
+                                            }
+                                        },
+                                        label = { Text("${count}M") }
+                                    )
+                                }
+                            }
+                            Row(
+                                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                com.example.ui.theme.LobbyFrameColorKeys.forEach { key ->
+                                    val swatch = com.example.ui.theme.lobbyAccentPalette(key, slot.timeLabel)
+                                    val selected = slot.accentKey == key
+                                    Box(
+                                        modifier = Modifier
+                                            .size(22.dp)
+                                            .clip(CircleShape)
+                                            .background(swatch.primary)
+                                            .then(
+                                                if (selected) Modifier.border(2.dp, MaterialTheme.colorScheme.onSurface, CircleShape)
+                                                else Modifier
+                                            )
+                                            .clickable {
+                                                draftSlots = draftSlots.toMutableList().also {
+                                                    it[idx] = slot.copy(accentKey = key)
+                                                }
+                                            }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                item {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = newTimeInput,
+                            onValueChange = { newTimeInput = it },
+                            label = { Text("Add Custom Time (e.g. 11:00 PM)") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                        FilledTonalButton(onClick = {
+                            val clean = newTimeInput.trim()
+                            if (clean.isNotEmpty()) {
+                                val usedKeys = draftSlots.map { it.accentKey }.toSet()
+                                val nextColor = com.example.ui.theme.LobbyFrameColorKeys.firstOrNull { it !in usedKeys } ?: "EMERALD"
+                                draftSlots = draftSlots + com.example.data.DailyLobbySlotPreset(
+                                    timeLabel = clean,
+                                    lobbyTitle = "$clean Scrims",
+                                    matchCount = 6,
+                                    accentKey = nextColor
+                                )
+                                newTimeInput = ""
+                            }
+                        }) { Text("Add") }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { onSave(draftSlots) }) { Text("Save Slots") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
     )
 }

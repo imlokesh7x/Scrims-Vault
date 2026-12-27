@@ -110,7 +110,7 @@ class ScrimRepository(
     }
 
     suspend fun connectSafFolder(treeUri: Uri) {
-        val label = treeUri.lastPathSegment?.substringAfter(":")?.ifBlank { "Custom Folder" } ?: "ScrimVault_FF"
+        val label = treeUri.lastPathSegment?.substringAfter(":")?.ifBlank { "Custom Folder" } ?: "FF_Scrim_Log"
         updateSettings {
             it.copy(
                 storageTreeUri = treeUri.toString(),

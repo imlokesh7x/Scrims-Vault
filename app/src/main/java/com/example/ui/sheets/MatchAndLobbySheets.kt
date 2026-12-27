@@ -83,7 +83,11 @@ fun LobbyEditorSheet(
     var dateIso by remember { mutableStateOf(existingLobby?.dateIso ?: defaultDateIso) }
     var timeLabel by remember { mutableStateOf(existingLobby?.timeLabel ?: "6:00 PM") }
     var plannedMatches by remember { mutableIntStateOf(existingLobby?.plannedMatches ?: 6) }
-    var accentKey by remember { mutableStateOf(existingLobby?.lobbyAccentKey ?: "AUTO") }
+    var accentKey by remember {
+        mutableStateOf(
+            com.example.ui.theme.resolveLobbyAccentKey(existingLobby?.lobbyAccentKey ?: "AUTO", timeLabel)
+        )
+    }
     var organizer by remember { mutableStateOf(existingLobby?.organizer ?: "") }
     var slotNumber by remember { mutableStateOf(existingLobby?.slotNumber ?: "") }
     var standingText by remember { mutableStateOf(existingLobby?.overallStanding?.toString() ?: "") }
@@ -195,12 +199,12 @@ fun LobbyEditorSheet(
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Text("Theme:", style = MaterialTheme.typography.labelLarge)
-                com.example.ui.theme.LobbyAccentChoices.forEach { key ->
+                com.example.ui.theme.LobbyFrameColorKeys.forEach { key ->
                     val swatch = com.example.ui.theme.lobbyAccentPalette(key, timeLabel)
                     FilterChip(
                         selected = accentKey == key,
                         onClick = { accentKey = key },
-                        label = { Text(if (key == "AUTO") "Auto" else swatch.label) }
+                        label = { Text(swatch.label) }
                     )
                 }
             }
@@ -569,7 +573,7 @@ fun GlobalSearchSheet(
                 .padding(bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Text("Search ScrimVault FF", style = MaterialTheme.typography.titleLarge)
+            Text("Search FF Scrim Log", style = MaterialTheme.typography.titleLarge)
             OutlinedTextField(
                 value = query,
                 onValueChange = { query = it },

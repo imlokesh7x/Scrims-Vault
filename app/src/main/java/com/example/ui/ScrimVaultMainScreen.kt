@@ -3,9 +3,12 @@ package com.example.ui
 import android.Manifest
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
+import android.app.Activity
+import androidx.activity.compose.BackHandler
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -70,6 +73,11 @@ import com.example.export.ExcelExporter
 import com.example.export.PdfReportGenerator
 import com.example.export.ResultCardGenerator
 import com.example.live.LiveSessionCoordinator
+import com.example.ui.components.ExitGoodbyeDialog
+import com.example.ui.components.FfScrimLogLoader
+import com.example.ui.components.WelcomeSplashOverlay
+import com.example.ui.components.motionBlur
+import com.example.ui.theme.resolveLobbyAccentKey
 import com.example.ui.screens.AnalyticsScreen
 import com.example.ui.screens.HomeCalendarScreen
 import com.example.ui.screens.LobbyDetailScreen
@@ -127,6 +135,8 @@ fun ScrimVaultMainScreen(
     var showCreateLobbySheet by remember { mutableStateOf(false) }
     var createLobbyDateIso by remember { mutableStateOf(LocalDate.now().toString()) }
 
+    var showSplash by remember { mutableStateOf(true) }
+    var showExitDialog by remember { mutableStateOf(false) }
     var showQuickLogChooser by remember { mutableStateOf(false) }
     var showMatchSheet by remember { mutableStateOf(false) }
     var matchSheetLobbyId by remember { mutableStateOf<String?>(null) }
@@ -189,23 +199,58 @@ fun ScrimVaultMainScreen(
     }
 
     if (!initialized) {
-        Box(modifier = Modifier.fillMaxSize())
+        Box(modifier = Modifier.fillMaxSize(), contentAlignment = androidx.compose.ui.Alignment.Center) {
+            FfScrimLogLoader(size = 110.dp)
+        }
         return
     }
 
+    val anyOverlayOpen = showSplash || showExitDialog || showCreateLobbySheet || showQuickLogChooser || showMatchSheet || showSearchSheet || pdfRequest != null
+    val bgBlurPx by animateFloatAsState(
+        targetValue = if (anyOverlayOpen) 16f else 0f,
+        animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
+        label = "bg_motion_blur"
+    )
+
     if (!settings.onboardingCompleted) {
-        OnboardingScreen(
-            settings = settings,
-            onConnectFolder = { uri -> scope.launch { repository.connectSafFolder(uri) } },
-            onRestoreFromStorage = { repository.restoreFromDeviceStorage() },
-            onComplete = { teamName, logoUri ->
-                scope.launch { repository.completeOnboarding(teamName, logoUri) }
+        Box(modifier = Modifier.fillMaxSize()) {
+            Box(modifier = Modifier.fillMaxSize().motionBlur(if (showSplash) 16f else 0f)) {
+                OnboardingScreen(
+                    settings = settings,
+                    onConnectFolder = { uri -> scope.launch { repository.connectSafFolder(uri) } },
+                    onRestoreFromStorage = { repository.restoreFromDeviceStorage() },
+                    onUpdateRegion = { region ->
+                        scope.launch {
+                            repository.updateSettings {
+                                it.copy(
+                                    regionName = region.regionName,
+                                    timeZoneId = region.timeZoneId,
+                                    currencySymbol = region.currencySymbol
+                                )
+                            }
+                        }
+                    },
+                    onComplete = { teamName, logoUri ->
+                        scope.launch { repository.completeOnboarding(teamName, logoUri) }
+                    }
+                )
             }
-        )
+            WelcomeSplashOverlay(
+                visible = showSplash,
+                teamName = settings.defaultTeamName,
+                onDismiss = { showSplash = false }
+            )
+        }
         return
     }
 
     val openedLobby = openedLobbyId?.let { id -> lobbies.firstOrNull { it.id == id } }
+    BackHandler(enabled = openedLobby == null && currentTab == ScrimTab.HOME && !anyOverlayOpen) {
+        showExitDialog = true
+    }
+
+    Box(modifier = Modifier.fillMaxSize()) {
+    Box(modifier = Modifier.fillMaxSize().motionBlur(bgBlurPx)) {
     AnimatedContent(
         targetState = openedLobby?.id,
         transitionSpec = {
@@ -223,10 +268,16 @@ fun ScrimVaultMainScreen(
     ) { activeDetailId ->
         val detailLobby = activeDetailId?.let { id -> lobbies.firstOrNull { it.id == id } }
         if (detailLobby != null) {
+            val usedColors = remember(lobbies, detailLobby.id, detailLobby.dateIso) {
+                lobbies.filter { it.id != detailLobby.id && it.dateIso == detailLobby.dateIso }
+                    .map { resolveLobbyAccentKey(it.lobbyAccentKey, it.timeLabel) }
+                    .toSet()
+            }
             LobbyDetailScreen(
                 lobby = detailLobby,
                 settings = settings,
                 isLiveActive = liveSession.activeLobbyId == detailLobby.id,
+                usedColorsByOtherLobbies = usedColors,
                 onBack = { openedLobbyId = null },
                 onEditLobby = {
                     lobbySheetTarget = detailLobby
@@ -459,7 +510,7 @@ fun ScrimVaultMainScreen(
                                             val s = repository.restoreFromDeviceStorage()
                                             showToast(
                                                 if (s.lobbiesRecovered > 0) "Restored ${s.lobbiesRecovered} lobbies (${s.matchesRecovered} matches)"
-                                                else "No existing backup found in Documents/ScrimVault_FF"
+                                                else "No existing backup found in Documents/FF_Scrim_Log"
                                             )
                                         }
                                     },
@@ -520,6 +571,26 @@ fun ScrimVaultMainScreen(
                 }
             }
         }
+    }
+    }
+
+    WelcomeSplashOverlay(
+        visible = showSplash,
+        teamName = settings.defaultTeamName,
+        onDismiss = { showSplash = false }
+    )
+    }
+
+    if (showExitDialog) {
+        ExitGoodbyeDialog(
+            storagePath = storageHealth.displayPath,
+            lobbyCount = lobbies.size,
+            onStay = { showExitDialog = false },
+            onExit = {
+                showExitDialog = false
+                (context as? Activity)?.finish()
+            }
+        )
     }
 
     // ---- Shared Modals & Sheets (also accessible over LobbyDetailScreen) ----
@@ -643,7 +714,7 @@ fun ScrimVaultMainScreen(
                 scope.launch {
                     showToast("Generating PDF report...")
                     val file = PdfReportGenerator.generatePdf(context, cfg, req.lobbies, settings, req.label)
-                    ResultCardGenerator.shareFile(context, file, "application/pdf", "Share ScrimVault FF PDF")
+                    ResultCardGenerator.shareFile(context, file, "application/pdf", "Share FF Scrim Log PDF")
                 }
             },
             onDismiss = { pdfRequest = null }

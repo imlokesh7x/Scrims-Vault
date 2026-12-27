@@ -333,16 +333,25 @@ fun AnalyticsScreen(
                                 )
                             }
 
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                DeltaPillBadge("Pts", delta.totalPoints, decimals = 0)
-                                DeltaPillBadge("Avg/M", delta.avgPointsPerMatch)
-                                DeltaPillBadge("Kills/M", delta.avgKillsPerMatch)
-                                DeltaPillBadge("Rank", delta.avgRank)
-                                DeltaPillBadge("Booyah", delta.booyahRate, suffix = "%")
-                                DeltaPillBadge("Top-3", delta.podiumRate, suffix = "%")
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(
+                                    "VS PREVIOUS PERIOD",
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontWeight = FontWeight.SemiBold
+                                    ),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    DeltaPillBadge("Pts", delta.totalPoints, decimals = 0)
+                                    DeltaPillBadge("Avg/M", delta.avgPointsPerMatch)
+                                    DeltaPillBadge("Kills/M", delta.avgKillsPerMatch)
+                                    DeltaPillBadge("Rank", delta.avgRank)
+                                    DeltaPillBadge("Booyah", delta.booyahRate, suffix = "%")
+                                    DeltaPillBadge("Top-3", delta.podiumRate, suffix = "%")
+                                }
                             }
 
                             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {

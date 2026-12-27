@@ -74,6 +74,7 @@ import com.example.data.LiveSessionState
 import com.example.data.ScoringAndAnalytics
 import com.example.data.ScrimLobby
 import com.example.ui.components.EmptyVaultState
+import com.example.ui.components.FfScrimLogLogo
 import com.example.ui.components.FluidRevealCard
 import com.example.ui.components.PerformanceToneColor
 import com.example.ui.components.PodiumStandingBadge
@@ -193,43 +194,59 @@ fun HomeCalendarScreen(
         ),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // ---- Top App Header ----
+        // ---- Pixel UI / M3 Top App Bar with FF Scrim Log Emblem ----
         item {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                TeamLogoAvatar(
-                    logoPath = settings.teamLogoPath,
-                    teamName = settings.defaultTeamName.ifBlank { "FF" },
-                    sizeDp = 42
+                FfScrimLogLogo(
+                    size = 42.dp,
+                    cornerRadius = 14.dp,
+                    showGlowRing = true
                 )
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "ScrimVault FF",
-                        style = MaterialTheme.typography.titleLarge,
+                        text = "FF Scrim Log",
+                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
                         maxLines = 1
                     )
                     Text(
-                        text = settings.defaultTeamName.ifBlank { "Free Fire Esports Vault" },
+                        text = settings.defaultTeamName.ifBlank { "${settings.regionName} • Free Fire Scrims" },
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                IconButton(
-                    onClick = onOpenSearch,
-                    modifier = Modifier.testTag("home_search_button")
-                ) { Icon(Icons.Rounded.Search, contentDescription = "Search scrims") }
-                IconButton(
-                    onClick = {
-                        onSelectDate(today.format(DateTimeFormatter.ISO_LOCAL_DATE))
-                        jumpToMonth(YearMonth.from(today))
-                    },
-                    modifier = Modifier.testTag("home_today_button")
-                ) { Icon(Icons.Rounded.Today, contentDescription = "Jump to today") }
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh
+                ) {
+                    IconButton(
+                        onClick = onOpenSearch,
+                        modifier = Modifier.testTag("home_search_button")
+                    ) { Icon(Icons.Rounded.Search, contentDescription = "Search scrims") }
+                }
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.primaryContainer
+                ) {
+                    IconButton(
+                        onClick = {
+                            onSelectDate(today.format(DateTimeFormatter.ISO_LOCAL_DATE))
+                            jumpToMonth(YearMonth.from(today))
+                        },
+                        modifier = Modifier.testTag("home_today_button")
+                    ) {
+                        Icon(
+                            Icons.Rounded.Today,
+                            contentDescription = "Jump to today",
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                    }
+                }
             }
         }
 
@@ -501,7 +518,7 @@ fun HomeCalendarScreen(
                                 SummaryMetricColumn("Kills", "${selectedDayStats.totalKills}", barText, barSub)
                                 SummaryMetricColumn("Booyahs", "${selectedDayStats.booyahCount}", PodiumGold, barSub)
                                 SummaryMetricColumn("Avg Rank", "#${"%.1f".format(Locale.ENGLISH, selectedDayStats.avgRank)}", barText, barSub)
-                                SummaryMetricColumn("Prize", ScoringAndAnalytics.formatCurrency(selectedDayStats.totalPrizeWon), barText, barSub)
+                                SummaryMetricColumn("Prize", ScoringAndAnalytics.formatCurrency(selectedDayStats.totalPrizeWon, settings.currencySymbol), barText, barSub)
                             }
                         }
                     }

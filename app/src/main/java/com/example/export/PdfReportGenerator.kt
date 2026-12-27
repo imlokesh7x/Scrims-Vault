@@ -120,14 +120,18 @@ object PdfReportGenerator {
         canvas.drawRoundRect(RectF(margin, y, margin + 6f, y + headerH), 3f, 3f, accentPaint)
 
         var textX = margin + 16f
-        if (config.includeLogo && !settings.teamLogoPath.isNullOrBlank()) {
-            val logoFile = File(settings.teamLogoPath)
-            if (logoFile.exists()) {
-                BitmapFactory.decodeFile(logoFile.absolutePath)?.let { bmp ->
-                    canvas.drawBitmap(bmp, null, RectF(margin + 15f, y + 13f, margin + 63f, y + 61f), null)
-                    bmp.recycle()
-                    textX = margin + 74f
-                }
+        if (config.includeLogo) {
+            val customLogo = settings.teamLogoPath?.let { File(it) }?.takeIf { it.exists() }
+            val bmp = if (customLogo != null) {
+                BitmapFactory.decodeFile(customLogo.absolutePath)
+            } else {
+                BitmapFactory.decodeResource(context.resources, com.example.R.drawable.scrim_vault_icon_1798376046440)
+            }
+            bmp?.let {
+                canvas.drawRoundRect(RectF(margin + 13f, y + 11f, margin + 65f, y + 63f), 10f, 10f, strokePaint)
+                canvas.drawBitmap(it, null, RectF(margin + 15f, y + 13f, margin + 63f, y + 61f), null)
+                it.recycle()
+                textX = margin + 74f
             }
         }
         val displayTeam = config.teamNameOverride?.takeIf { it.isNotBlank() }
@@ -424,7 +428,7 @@ object PdfReportGenerator {
         finishPage()
         val exportDir = File(context.cacheDir, "exports").apply { mkdirs() }
         val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.ENGLISH).format(Date())
-        val outFile = File(exportDir, "ScrimVault_FF_Report_$stamp.pdf")
+        val outFile = File(exportDir, "FF_Scrim_Log_Report_$stamp.pdf")
         FileOutputStream(outFile).use { doc.writeTo(it) }
         doc.close()
         outFile

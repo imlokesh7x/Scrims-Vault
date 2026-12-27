@@ -86,12 +86,14 @@ import com.example.ui.components.FullScreenImageLightbox
 import com.example.ui.components.MapChipBadge
 import com.example.ui.components.PerformanceRingGauge
 import com.example.ui.components.PodiumStandingBadge
-import com.example.ui.theme.LobbyAccentChoices
+import androidx.compose.material.icons.rounded.Lock
+import com.example.ui.theme.LobbyFrameColorKeys
 import com.example.ui.theme.PodiumBronze
 import com.example.ui.theme.PodiumEmeraldBonus
 import com.example.ui.theme.PodiumGold
 import com.example.ui.theme.PodiumSilver
 import com.example.ui.theme.lobbyAccentPalette
+import com.example.ui.theme.resolveLobbyAccentKey
 import java.io.File
 import java.util.Locale
 
@@ -100,6 +102,7 @@ fun LobbyDetailScreen(
     lobby: ScrimLobby,
     settings: AppSettings,
     isLiveActive: Boolean,
+    usedColorsByOtherLobbies: Set<String> = emptySet(),
     onBack: () -> Unit,
     onEditLobby: () -> Unit,
     onChangeLobbyAccent: (String) -> Unit,
@@ -290,27 +293,52 @@ fun LobbyDetailScreen(
                             }
                         }
 
-                        // Quick per-lobby theme dot switcher
+                        // Unique per-lobby frame color picker (no duplicate AUTO swatch!)
+                        val activeColorKey = resolveLobbyAccentKey(lobby.lobbyAccentKey, lobby.timeLabel)
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Text("Frame:", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            LobbyAccentChoices.forEach { key ->
+                            LobbyFrameColorKeys.forEach { key ->
                                 val swatch = lobbyAccentPalette(key, lobby.timeLabel)
-                                val selected = lobby.lobbyAccentKey == key
+                                val selected = activeColorKey == key
+                                val usedElsewhere = !selected && usedColorsByOtherLobbies.contains(key)
                                 Box(
                                     modifier = Modifier
-                                        .size(if (selected) 24.dp else 20.dp)
+                                        .size(30.dp)
                                         .clip(CircleShape)
-                                        .background(swatch.primary)
+                                        .background(if (usedElsewhere) swatch.primary.copy(alpha = 0.35f) else swatch.primary)
                                         .then(
-                                            if (selected) Modifier.border(2.dp, MaterialTheme.colorScheme.onSurface, CircleShape)
+                                            if (selected) Modifier.border(2.5.dp, MaterialTheme.colorScheme.onSurface, CircleShape)
+                                            else if (usedElsewhere) Modifier.border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape)
                                             else Modifier
                                         )
-                                        .clickable { onChangeLobbyAccent(key) }
-                                )
+                                        .clickable {
+                                            if (usedElsewhere) {
+                                                onShowMessage("${swatch.label} is already assigned to another slot today")
+                                            } else {
+                                                onChangeLobbyAccent(key)
+                                            }
+                                        },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    when {
+                                        selected -> Icon(
+                                            Icons.Rounded.CheckCircle,
+                                            contentDescription = "${swatch.label} selected",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        usedElsewhere -> Icon(
+                                            Icons.Rounded.Lock,
+                                            contentDescription = "${swatch.label} in use",
+                                            tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f),
+                                            modifier = Modifier.size(13.dp)
+                                        )
+                                    }
+                                }
                             }
                         }
 
@@ -324,9 +352,9 @@ fun LobbyDetailScreen(
                                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                                     horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
-                                    Text("Entry ${ScoringAndAnalytics.formatCurrency(lobby.entryFee)}", style = MaterialTheme.typography.labelSmall)
-                                    Text("Prize ${ScoringAndAnalytics.formatCurrency(lobby.prizeWon)}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.secondary)
-                                    Text("Net ${ScoringAndAnalytics.formatCurrency(lobby.netProfit)}", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold))
+                                    Text("Entry ${ScoringAndAnalytics.formatCurrency(lobby.entryFee, settings.currencySymbol)}", style = MaterialTheme.typography.labelSmall)
+                                    Text("Prize ${ScoringAndAnalytics.formatCurrency(lobby.prizeWon, settings.currencySymbol)}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.secondary)
+                                    Text("Net ${ScoringAndAnalytics.formatCurrency(lobby.netProfit, settings.currencySymbol)}", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold))
                                 }
                             }
                         }

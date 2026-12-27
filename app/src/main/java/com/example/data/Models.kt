@@ -48,11 +48,29 @@ object FreeFireDefaults {
     )
 
     val DEFAULT_DAILY_SLOTS = listOf(
-        DailyLobbySlotPreset(id = "slot_3pm", timeLabel = "3:00 PM", lobbyTitle = "3:00 PM Scrims", matchCount = 4, accentKey = "OCEAN"),
+        DailyLobbySlotPreset(id = "slot_3pm", timeLabel = "3:00 PM", lobbyTitle = "3:00 PM Scrims", matchCount = 6, accentKey = "OCEAN"),
         DailyLobbySlotPreset(id = "slot_6pm", timeLabel = "6:00 PM", lobbyTitle = "6:00 PM Scrims", matchCount = 6, accentKey = "AMBER"),
         DailyLobbySlotPreset(id = "slot_9pm", timeLabel = "9:00 PM", lobbyTitle = "9:00 PM Scrims", matchCount = 6, accentKey = "IRIS")
     )
+
+    val REGION_PRESETS = listOf(
+        RegionPreset("India", "Asia/Kolkata", "₹", "INR"),
+        RegionPreset("Global", "UTC", "$", "USD"),
+        RegionPreset("SEA", "Asia/Singapore", "S$", "SGD"),
+        RegionPreset("Indonesia", "Asia/Jakarta", "Rp", "IDR"),
+        RegionPreset("Thailand", "Asia/Bangkok", "฿", "THB"),
+        RegionPreset("Brazil", "America/Sao_Paulo", "R$", "BRL"),
+        RegionPreset("Europe", "Europe/Berlin", "€", "EUR"),
+        RegionPreset("MENA", "Asia/Dubai", "AED ", "AED")
+    )
 }
+
+data class RegionPreset(
+    val regionName: String,
+    val timeZoneId: String,
+    val currencySymbol: String,
+    val currencyCode: String
+)
 
 data class DailyLobbySlotPreset(
     val id: String = UUID.randomUUID().toString(),
@@ -187,8 +205,11 @@ data class AppSettings(
     val scoring: ScoringConfig = ScoringConfig(),
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val accentPreset: AccentPreset = AccentPreset.DYNAMIC_MONET,
+    val regionName: String = "India",
+    val timeZoneId: String = java.util.TimeZone.getDefault().id,
+    val currencySymbol: String = "₹",
     val storageTreeUri: String? = null,
-    val storageDisplayPath: String = "Internal Storage/Documents/ScrimVault_FF",
+    val storageDisplayPath: String = "Internal Storage/Documents/FF_Scrim_Log",
     val lastAutoSaveMillis: Long = 0L,
     val notificationSettings: NotificationSettings = NotificationSettings(),
     val islandSettings: DynamicIslandSettings = DynamicIslandSettings()
@@ -333,7 +354,7 @@ data class MonthFolder(
 )
 
 data class StorageHealth(
-    val displayPath: String = "Internal Storage/Documents/ScrimVault_FF",
+    val displayPath: String = "Internal Storage/Documents/FF_Scrim_Log",
     val totalBytesUsed: Long = 0L,
     val totalFilesCount: Int = 0,
     val lastAutoSaveMillis: Long = 0L,
@@ -370,8 +391,8 @@ data class PdfExportConfig(
     val targetDateIso: String? = null,
     val startDateIso: String? = null,
     val endDateIso: String? = null,
-    val reportTitle: String = "ScrimVault FF Performance Report",
-    val footerText: String = "Generated offline by ScrimVault FF • Competitive Free Fire Esports",
+    val reportTitle: String = "FF Scrim Log Performance Report",
+    val footerText: String = "Generated offline by FF Scrim Log • Competitive Free Fire Esports",
     val teamNameOverride: String? = null,
     val includeLogo: Boolean = true,
     val darkTheme: Boolean = false,

@@ -38,7 +38,8 @@ data class LobbyAccentPalette(
     val badgeBg: Color
 )
 
-val LobbyAccentChoices = listOf("AUTO", "OCEAN", "AMBER", "IRIS", "EMERALD", "CRIMSON", "ROSE")
+val LobbyFrameColorKeys = listOf("OCEAN", "AMBER", "IRIS", "EMERALD", "CRIMSON", "ROSE")
+val LobbyAccentChoices = LobbyFrameColorKeys
 
 fun resolveLobbyAccentKey(lobbyAccentKey: String, timeLabel: String): String {
     if (lobbyAccentKey.isNotBlank() && lobbyAccentKey != "AUTO") return lobbyAccentKey
