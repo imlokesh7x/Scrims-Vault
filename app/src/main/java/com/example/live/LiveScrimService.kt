@@ -107,26 +107,31 @@ class LiveScrimService : Service() {
         )
 
         val titleParts = mutableListOf<String>()
-        titleParts.add(live.activeLobbyName.ifBlank { "Live Scrim Lobby" })
+        titleParts.add(live.activeLobbyName.ifBlank { "Live Lobby" })
         if (prefs.showTeamName && live.activeTeamName.isNotBlank()) {
             titleParts.add(live.activeTeamName)
         }
         val titleText = titleParts.joinToString(" • ")
 
-        val metricParts = mutableListOf<String>()
-        if (prefs.showCurrentMatchNumber) metricParts.add("M${live.matchCount + 1}")
-        if (prefs.showTotalPoints) metricParts.add("${live.totalPoints} pts")
-        if (prefs.showKillPoints) metricParts.add("${live.totalKills}K")
-        if (prefs.showPlacementPoints) metricParts.add("${live.totalPlacementPoints}P")
-        if (prefs.showBooyahCount) metricParts.add("${live.booyahCount} Booyah")
-        if (prefs.showLastRank && live.lastRank != null) metricParts.add("Last #${live.lastRank}")
-        val summaryLine = metricParts.joinToString(" • ").ifBlank { "Ready to log match" }
+        val nextMatch = live.matchCount + 1
+        val compactStats = buildList {
+            if (prefs.showCurrentMatchNumber) add("M$nextMatch")
+            if (prefs.showTotalPoints) add("${live.totalPoints} pts")
+            if (prefs.showKillPoints || prefs.showPlacementPoints) {
+                val kp = if (prefs.showKillPoints) "${live.totalKills}K" else ""
+                val pp = if (prefs.showPlacementPoints) "${live.totalPlacementPoints}P" else ""
+                val split = listOf(kp, pp).filter { it.isNotEmpty() }.joinToString(" • ")
+                if (split.isNotEmpty()) add("($split)")
+            }
+            if (prefs.showBooyahCount && live.booyahCount > 0) add("${live.booyahCount} Booyah")
+        }.joinToString(" ")
+        val summaryLine = compactStats.ifBlank { "Ready for Match $nextMatch" }
 
-        val draftLine = "Draft M${live.matchCount + 1}: #${live.draftRank} • ${live.draftKills}K • ${live.draftMap}"
-        val feedbackLine = live.lastFeedback?.let { "\n$it" } ?: ""
+        val draftInfo = "Next M$nextMatch: ${live.draftMap} • #${live.draftRank} • ${live.draftKills}K"
+        val feedbackLine = live.lastFeedback?.let { " | $it" } ?: ""
 
         val remoteInput = RemoteInput.Builder(LiveSessionCoordinator.KEY_INLINE_INPUT)
-            .setLabel("Rank,Kills (e.g. 1,9 or 6K)")
+            .setLabel("Rank,Kills (e.g. 1,9)")
             .build()
 
         val replyIntent = Intent(this, LiveScrimActionReceiver::class.java).apply {
@@ -145,7 +150,6 @@ class LiveScrimService : Service() {
             replyPending
         ).addRemoteInput(remoteInput).build()
 
-        val plusKillPending = actionPending(LiveSessionCoordinator.ACTION_PLUS_KILL, 102)
         val saveMatchPending = actionPending(LiveSessionCoordinator.ACTION_SAVE_MATCH, 103)
         val stopPending = actionPending(LiveSessionCoordinator.ACTION_STOP_LIVE, 104)
 
@@ -153,23 +157,22 @@ class LiveScrimService : Service() {
             .setSmallIcon(android.R.drawable.ic_menu_compass)
             .setContentTitle(titleText)
             .setContentText(summaryLine)
-            .setSubText("Free Fire Live")
+            .setSubText("Live • ${live.activeTimeLabel.ifBlank { "FF" }}")
             .setColor(prefs.accentColorHex.toInt())
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setContentIntent(contentPending)
             .addAction(inlineAction)
-            .addAction(0, "+1 Kill", plusKillPending)
-            .addAction(0, "Save M${live.matchCount + 1}", saveMatchPending)
+            .addAction(0, "Save M$nextMatch", saveMatchPending)
+            .addAction(0, "End", stopPending)
 
         if (prefs.expandedLayout) {
             builder.setStyle(
                 NotificationCompat.BigTextStyle()
-                    .bigText("$summaryLine\n$draftLine$feedbackLine")
+                    .bigText("$summaryLine\n$draftInfo$feedbackLine")
                     .setSummaryText(live.activeTimeLabel.ifBlank { "ScrimVault FF" })
             )
-            builder.addAction(0, "End", stopPending)
         }
 
         return builder.build()

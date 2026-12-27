@@ -22,6 +22,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.PictureAsPdf
@@ -62,6 +63,7 @@ fun VaultFoldersScreen(
     onAddLobbyOnDate: (String) -> Unit,
     onExportPdfScope: (PdfScope, List<ScrimLobby>, String) -> Unit,
     onExportCsvScope: (List<ScrimLobby>, String) -> Unit,
+    onExportExcelScope: (List<ScrimLobby>, String) -> Unit,
     contentPadding: PaddingValues = PaddingValues()
 ) {
     val tree = remember(lobbies, settings.scoring) {
@@ -132,10 +134,16 @@ fun VaultFoldersScreen(
                 }
                 if (currentLobbies.isNotEmpty()) {
                     IconButton(
+                        onClick = { onExportExcelScope(currentLobbies, currentLabel) },
+                        modifier = Modifier.testTag("vault_export_excel_button")
+                    ) {
+                        Icon(Icons.Rounded.TableChart, contentDescription = "Export Excel (.xlsx)")
+                    }
+                    IconButton(
                         onClick = { onExportCsvScope(currentLobbies, currentLabel) },
                         modifier = Modifier.testTag("vault_export_csv_button")
                     ) {
-                        Icon(Icons.Rounded.TableChart, contentDescription = "Export CSV")
+                        Icon(Icons.Rounded.Description, contentDescription = "Export CSV")
                     }
                     IconButton(
                         onClick = { onExportPdfScope(currentScope, currentLobbies, currentLabel) },

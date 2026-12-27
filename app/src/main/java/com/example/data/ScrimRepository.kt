@@ -378,6 +378,39 @@ class ScrimRepository(
         return addedCount
     }
 
+    suspend fun ensureDailySlotLobby(dateIso: String, slot: DailyLobbySlotPreset): ScrimLobby {
+        val existing = _lobbies.value.firstOrNull {
+            it.dateIso == dateIso && (it.timeLabel.equals(slot.timeLabel, ignoreCase = true) ||
+                it.lobbyName.equals(slot.lobbyTitle, ignoreCase = true))
+        }
+        if (existing != null) return existing
+        return createOrUpdateLobby(
+            ScrimLobby(
+                dateIso = dateIso,
+                lobbyName = slot.lobbyTitle,
+                teamName = _settings.value.defaultTeamName.ifBlank { "My Squad" },
+                timeLabel = slot.timeLabel,
+                plannedMatches = slot.matchCount,
+                lobbyAccentKey = slot.accentKey
+            )
+        )
+    }
+
+    suspend fun ensureAllDailySlotsForDate(dateIso: String): Int {
+        var created = 0
+        _settings.value.dailySlots.filter { it.enabled }.forEach { slot ->
+            val exists = _lobbies.value.any {
+                it.dateIso == dateIso && (it.timeLabel.equals(slot.timeLabel, ignoreCase = true) ||
+                    it.lobbyName.equals(slot.lobbyTitle, ignoreCase = true))
+            }
+            if (!exists) {
+                ensureDailySlotLobby(dateIso, slot)
+                created++
+            }
+        }
+        return created
+    }
+
     suspend fun exportBackupJsonFile(): File = storageManager.exportBackupJson(_lobbies.value, _settings.value)
 
     suspend fun exportBackupZipFile(): File = storageManager.exportBackupZip(_lobbies.value, _settings.value)
@@ -390,6 +423,7 @@ class ScrimRepository(
     fun startLiveSession(lobbyId: String, enableNotification: Boolean = true, enableIsland: Boolean = true) {
         val lobby = _lobbies.value.firstOrNull { it.id == lobbyId } ?: return
         val last = lobby.lastMatch
+        val nextMap = _settings.value.mapPresets.mapForMatch(lobby.matches.size + 1, lobby.plannedMatches)
         _liveSession.value = LiveSessionState(
             activeLobbyId = lobby.id,
             activeLobbyName = lobby.lobbyName,
@@ -405,11 +439,11 @@ class ScrimRepository(
             lastRank = last?.rank,
             draftRank = 1,
             draftKills = 0,
-            draftMap = last?.mapName ?: "Bermuda",
+            draftMap = nextMap,
             notificationActive = enableNotification,
             islandActive = enableIsland,
             islandHiddenUntilMillis = 0L,
-            lastFeedback = "Live session started"
+            lastFeedback = "Live started • Next: $nextMap"
         )
     }
 

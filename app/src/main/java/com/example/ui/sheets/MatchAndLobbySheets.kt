@@ -82,6 +82,8 @@ fun LobbyEditorSheet(
     var teamName by remember { mutableStateOf(existingLobby?.teamName ?: settings.defaultTeamName) }
     var dateIso by remember { mutableStateOf(existingLobby?.dateIso ?: defaultDateIso) }
     var timeLabel by remember { mutableStateOf(existingLobby?.timeLabel ?: "6:00 PM") }
+    var plannedMatches by remember { mutableIntStateOf(existingLobby?.plannedMatches ?: 6) }
+    var accentKey by remember { mutableStateOf(existingLobby?.lobbyAccentKey ?: "AUTO") }
     var organizer by remember { mutableStateOf(existingLobby?.organizer ?: "") }
     var slotNumber by remember { mutableStateOf(existingLobby?.slotNumber ?: "") }
     var standingText by remember { mutableStateOf(existingLobby?.overallStanding?.toString() ?: "") }
@@ -181,6 +183,30 @@ fun LobbyEditorSheet(
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text("Format:", style = MaterialTheme.typography.labelLarge)
+                FilterChip(selected = plannedMatches == 4, onClick = { plannedMatches = 4 }, label = { Text("4 Matches") })
+                FilterChip(selected = plannedMatches == 6, onClick = { plannedMatches = 6 }, label = { Text("6 Matches") })
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text("Theme:", style = MaterialTheme.typography.labelLarge)
+                com.example.ui.theme.LobbyAccentChoices.forEach { key ->
+                    val swatch = com.example.ui.theme.lobbyAccentPalette(key, timeLabel)
+                    FilterChip(
+                        selected = accentKey == key,
+                        onClick = { accentKey = key },
+                        label = { Text(if (key == "AUTO") "Auto" else swatch.label) }
+                    )
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text("Top 4 Prize Eligible (Emerald Bonus Badge)", style = MaterialTheme.typography.bodySmall)
@@ -199,6 +225,8 @@ fun LobbyEditorSheet(
                             organizer = organizer.trim(),
                             slotNumber = slotNumber.trim(),
                             timeLabel = timeLabel.trim().ifBlank { "6:00 PM" },
+                            plannedMatches = plannedMatches,
+                            lobbyAccentKey = accentKey,
                             overallStanding = standingText.toIntOrNull()?.coerceIn(1, 12),
                             top4PrizeEligible = top4Prize,
                             entryFee = entryFeeText.toDoubleOrNull() ?: 0.0,
@@ -223,6 +251,7 @@ fun LobbyEditorSheet(
 fun QuickAddEditMatchSheet(
     lobbies: List<ScrimLobby>,
     initialLobbyId: String?,
+    initialMapName: String? = null,
     existingMatch: ScrimMatch?,
     defaultDateIso: String,
     settings: AppSettings,
@@ -243,7 +272,16 @@ fun QuickAddEditMatchSheet(
     var selectedLobbyId by remember { mutableStateOf(initialLobbyId ?: lobbies.firstOrNull()?.id ?: "") }
     var newLobbyName by remember { mutableStateOf("") }
     var newLobbyTeam by remember { mutableStateOf(settings.defaultTeamName) }
-    var mapName by remember { mutableStateOf(existingMatch?.mapName ?: "Bermuda") }
+    val presetDefaultMap = remember(selectedLobbyId, initialMapName, existingMatch) {
+        if (existingMatch != null) existingMatch.mapName
+        else if (!initialMapName.isNullOrBlank()) initialMapName
+        else {
+            val l = lobbies.firstOrNull { it.id == selectedLobbyId }
+            if (l != null) settings.mapPresets.mapForMatch(l.matches.size + 1, l.plannedMatches)
+            else "Bermuda"
+        }
+    }
+    var mapName by remember(presetDefaultMap) { mutableStateOf(presetDefaultMap) }
     var rank by remember { mutableIntStateOf(existingMatch?.rank ?: 1) }
     var kills by remember { mutableIntStateOf(existingMatch?.kills ?: 0) }
     var notes by remember { mutableStateOf(existingMatch?.notes ?: "") }
@@ -588,6 +626,108 @@ fun GlobalSearchSheet(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun QuickLogChooserSheet(
+    dateIso: String,
+    dayLobbies: List<ScrimLobby>,
+    settings: AppSettings,
+    onPickLobby: (ScrimLobby, String) -> Unit,
+    onPickDefaultSlot: (com.example.data.DailyLobbySlotPreset) -> Unit,
+    onCreateCustomLobby: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text("Log a Match — Choose Lobby", style = MaterialTheme.typography.titleLarge)
+            Text(
+                ScoringAndAnalytics.formatFullDate(dateIso),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            dayLobbies.forEach { lobby ->
+                val pal = com.example.ui.theme.lobbyAccentPalette(lobby.lobbyAccentKey, lobby.timeLabel)
+                val nextM = lobby.matches.size + 1
+                val nextMap = settings.mapPresets.mapForMatch(nextM, lobby.plannedMatches)
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = pal.container,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            onDismiss()
+                            onPickLobby(lobby, nextMap)
+                        }
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("${lobby.timeLabel} • ${lobby.lobbyName}", style = MaterialTheme.typography.titleSmall, color = pal.primary)
+                            Text(
+                                "${lobby.teamName} • Next: M$nextM ($nextMap)",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Surface(color = pal.badgeBg, shape = RoundedCornerShape(50)) {
+                            Text(
+                                "${lobby.matches.size}/${lobby.plannedMatches}M",
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold, fontFeatureSettings = "tnum"),
+                                color = pal.primary
+                            )
+                        }
+                    }
+                }
+            }
+
+            val missingSlots = settings.dailySlots.filter { slot ->
+                slot.enabled && dayLobbies.none {
+                    it.timeLabel.equals(slot.timeLabel, ignoreCase = true) ||
+                        it.lobbyName.equals(slot.lobbyTitle, ignoreCase = true)
+                }
+            }
+            if (missingSlots.isNotEmpty()) {
+                Text("Standard Daily Slots", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                missingSlots.forEach { slot ->
+                    val pal = com.example.ui.theme.lobbyAccentPalette(slot.accentKey, slot.timeLabel)
+                    OutlinedButton(
+                        onClick = {
+                            onDismiss()
+                            onPickDefaultSlot(slot)
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("+ Start ${slot.timeLabel} (${slot.matchCount}M Preset)", color = pal.primary)
+                    }
+                }
+            }
+
+            FilledTonalButton(
+                onClick = {
+                    onDismiss()
+                    onCreateCustomLobby()
+                },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Create Custom Lobby")
             }
         }
     }

@@ -25,6 +25,7 @@ import androidx.compose.material.icons.rounded.Analytics
 import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.PictureAsPdf
+import androidx.compose.material.icons.rounded.TableChart
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -56,9 +57,11 @@ import com.example.ui.components.AnimatedDecimalCounter
 import com.example.ui.components.AnimatedIntCounter
 import com.example.ui.components.DeltaPillBadge
 import com.example.ui.components.EmptyVaultState
+import com.example.ui.components.FluidRevealCard
 import com.example.ui.components.InteractiveTrendLineChart
 import com.example.ui.components.KpiMiniCard
 import com.example.ui.components.MapBreakdownCard
+import com.example.ui.components.PerformanceRingGauge
 import com.example.ui.components.RankDistributionChart
 import com.example.ui.components.StackedPointsBarChart
 import com.example.ui.theme.PodiumBronze
@@ -84,6 +87,7 @@ fun AnalyticsScreen(
     settings: AppSettings,
     onOpenLobby: (String) -> Unit,
     onExportPdf: (PdfScope, List<ScrimLobby>, String) -> Unit,
+    onExportExcel: (List<ScrimLobby>, String) -> Unit,
     contentPadding: PaddingValues = PaddingValues()
 ) {
     var windowMode by remember { mutableStateOf(AnalyticsWindow.MONTHLY) }
@@ -170,18 +174,26 @@ fun AnalyticsScreen(
                     )
                 }
                 if (currentLobbies.isNotEmpty()) {
-                    IconButton(
-                        onClick = {
-                            val scope = when (windowMode) {
-                                AnalyticsWindow.DAILY -> PdfScope.DAY
-                                AnalyticsWindow.WEEKLY -> PdfScope.WEEK
-                                AnalyticsWindow.MONTHLY -> PdfScope.MONTH
-                            }
-                            onExportPdf(scope, currentLobbies, periodLabel)
-                        },
-                        modifier = Modifier.testTag("analytics_export_pdf_button")
-                    ) {
-                        Icon(Icons.Rounded.PictureAsPdf, contentDescription = "Export Analytics PDF")
+                    Row {
+                        IconButton(
+                            onClick = { onExportExcel(currentLobbies, periodLabel) },
+                            modifier = Modifier.testTag("analytics_export_excel_button")
+                        ) {
+                            Icon(Icons.Rounded.TableChart, contentDescription = "Export Excel (.xlsx)")
+                        }
+                        IconButton(
+                            onClick = {
+                                val scope = when (windowMode) {
+                                    AnalyticsWindow.DAILY -> PdfScope.DAY
+                                    AnalyticsWindow.WEEKLY -> PdfScope.WEEK
+                                    AnalyticsWindow.MONTHLY -> PdfScope.MONTH
+                                }
+                                onExportPdf(scope, currentLobbies, periodLabel)
+                            },
+                            modifier = Modifier.testTag("analytics_export_pdf_button")
+                        ) {
+                            Icon(Icons.Rounded.PictureAsPdf, contentDescription = "Export Analytics PDF")
+                        }
                     }
                 }
             }
@@ -274,68 +286,71 @@ fun AnalyticsScreen(
                 )
             }
         } else {
-            // Dual Scoring Hero Card
+            // Dual Scoring Hero Card with Animated Circular Index Gauge
             item {
-                Surface(
-                    shape = RoundedCornerShape(26.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    tonalElevation = 2.dp,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier.padding(18.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                FluidRevealCard(index = 0) {
+                    Surface(
+                        shape = RoundedCornerShape(28.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        tonalElevation = 2.dp,
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
+                        Column(
+                            modifier = Modifier.padding(18.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            Column {
-                                Text("CUMULATIVE SCORE", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                AnimatedIntCounter(
-                                    value = curStats.totalPoints,
-                                    suffix = " pts",
-                                    color = MaterialTheme.colorScheme.primary,
-                                    style = MaterialTheme.typography.headlineLarge
-                                )
-                            }
-                            Column(horizontalAlignment = Alignment.End) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text("LOGICAL INDEX", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    IconButton(
-                                        onClick = { showFormulaDialog = true },
-                                        modifier = Modifier.testTag("analytics_formula_info_button")
-                                    ) {
-                                        Icon(Icons.Rounded.Info, contentDescription = "Score formula info", modifier = Modifier.size(16.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text("CUMULATIVE SCORE", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    AnimatedIntCounter(
+                                        value = curStats.totalPoints,
+                                        suffix = " pts",
+                                        color = MaterialTheme.colorScheme.primary,
+                                        style = MaterialTheme.typography.displaySmall
+                                    )
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text(
+                                            "Logical Index Formula",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        IconButton(
+                                            onClick = { showFormulaDialog = true },
+                                            modifier = Modifier.testTag("analytics_formula_info_button")
+                                        ) {
+                                            Icon(Icons.Rounded.Info, contentDescription = "Score formula info", modifier = Modifier.size(16.dp))
+                                        }
                                     }
                                 }
-                                AnimatedDecimalCounter(
-                                    value = curStats.logicalPerformanceScore,
-                                    suffix = "/100",
-                                    color = MaterialTheme.colorScheme.secondary,
-                                    style = MaterialTheme.typography.headlineMedium
+                                PerformanceRingGauge(
+                                    score = curStats.logicalPerformanceScore,
+                                    accentColor = MaterialTheme.colorScheme.secondary,
+                                    size = 92.dp
                                 )
                             }
-                        }
 
-                        // Period-over-Period Deltas
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            DeltaPillBadge("Pts", delta.totalPoints, decimals = 0)
-                            DeltaPillBadge("Avg/M", delta.avgPointsPerMatch)
-                            DeltaPillBadge("Kills/M", delta.avgKillsPerMatch)
-                            DeltaPillBadge("Rank", delta.avgRank)
-                            DeltaPillBadge("Booyah", delta.booyahRate, suffix = "%")
-                            DeltaPillBadge("Top-3", delta.podiumRate, suffix = "%")
-                        }
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                DeltaPillBadge("Pts", delta.totalPoints, decimals = 0)
+                                DeltaPillBadge("Avg/M", delta.avgPointsPerMatch)
+                                DeltaPillBadge("Kills/M", delta.avgKillsPerMatch)
+                                DeltaPillBadge("Rank", delta.avgRank)
+                                DeltaPillBadge("Booyah", delta.booyahRate, suffix = "%")
+                                DeltaPillBadge("Top-3", delta.podiumRate, suffix = "%")
+                            }
 
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            KpiMiniCard("Matches", "${curStats.matchCount}", Modifier.weight(1f))
-                            KpiMiniCard("Kills", "${curStats.totalKills}", Modifier.weight(1f))
-                            KpiMiniCard("Avg Rank", "#${"%.1f".format(Locale.ENGLISH, curStats.avgRank)}", Modifier.weight(1f))
-                            KpiMiniCard("Booyah %", "${"%.0f".format(Locale.ENGLISH, curStats.booyahRate)}%", Modifier.weight(1f), icon = Icons.Rounded.EmojiEvents, accent = PodiumGold)
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                KpiMiniCard("Matches", "${curStats.matchCount}", Modifier.weight(1f))
+                                KpiMiniCard("Kills", "${curStats.totalKills}", Modifier.weight(1f))
+                                KpiMiniCard("Avg Rank", "#${"%.1f".format(Locale.ENGLISH, curStats.avgRank)}", Modifier.weight(1f))
+                                KpiMiniCard("Booyah %", "${"%.0f".format(Locale.ENGLISH, curStats.booyahRate)}%", Modifier.weight(1f), icon = Icons.Rounded.EmojiEvents, accent = PodiumGold)
+                            }
                         }
                     }
                 }

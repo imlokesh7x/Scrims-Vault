@@ -4,6 +4,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,9 +18,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -58,6 +60,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -66,15 +69,18 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.AppSettings
+import com.example.data.DailyLobbySlotPreset
 import com.example.data.LiveSessionState
 import com.example.data.ScoringAndAnalytics
 import com.example.data.ScrimLobby
 import com.example.ui.components.EmptyVaultState
-import com.example.ui.components.KpiMiniCard
+import com.example.ui.components.FluidRevealCard
 import com.example.ui.components.PerformanceToneColor
 import com.example.ui.components.PodiumStandingBadge
 import com.example.ui.components.TeamLogoAvatar
+import com.example.ui.components.fluidPressScale
 import com.example.ui.theme.PodiumGold
+import com.example.ui.theme.lobbyAccentPalette
 import kotlinx.coroutines.launch
 import java.time.DayOfWeek
 import java.time.LocalDate
@@ -95,6 +101,8 @@ fun HomeCalendarScreen(
     onSelectDate: (String) -> Unit,
     onOpenLobby: (String) -> Unit,
     onAddLobbyOnDate: (String) -> Unit,
+    onQuickOpenSlot: (String, DailyLobbySlotPreset) -> Unit,
+    onLoadAllSlotsForDate: (String) -> Unit,
     onOpenSearch: () -> Unit,
     onStopLive: () -> Unit,
     contentPadding: PaddingValues = PaddingValues()
@@ -114,7 +122,19 @@ fun HomeCalendarScreen(
         baseMonth.plusMonths((pagerState.currentPage - MONTH_CENTER_PAGE).toLong())
     }
 
-    // Group lobbies by date for instant calendar badge rendering
+    val weekMonday = remember(selectedDate) { selectedDate.with(DayOfWeek.MONDAY) }
+    val weekSunday = remember(weekMonday) { weekMonday.plusDays(6) }
+    val headerLabel = remember(isMonthView, displayedMonth, weekMonday, weekSunday) {
+        if (isMonthView) {
+            "${displayedMonth.month.getDisplayName(TextStyle.FULL, Locale.ENGLISH)} ${displayedMonth.year}"
+        } else {
+            val sMon = weekMonday.month.getDisplayName(TextStyle.SHORT, Locale.ENGLISH)
+            val eMon = weekSunday.month.getDisplayName(TextStyle.SHORT, Locale.ENGLISH)
+            if (sMon == eMon) "${weekMonday.dayOfMonth}–${weekSunday.dayOfMonth} $eMon ${weekSunday.year}"
+            else "${weekMonday.dayOfMonth} $sMon – ${weekSunday.dayOfMonth} $eMon ${weekSunday.year}"
+        }
+    }
+
     val lobbiesByDate = remember(lobbies) { lobbies.groupBy { it.dateIso } }
     val selectedDayLobbies = remember(lobbiesByDate, selectedDateIso) {
         lobbiesByDate[selectedDateIso].orEmpty().sortedByDescending { it.createdAt }
@@ -127,16 +147,39 @@ fun HomeCalendarScreen(
         )
     }
 
-    // Keep pager aligned if user jumps via picker or Today
     fun jumpToMonth(ym: YearMonth) {
         val diff = ((ym.year - baseMonth.year) * 12) + (ym.monthValue - baseMonth.monthValue)
         val target = (MONTH_CENTER_PAGE + diff).coerceIn(0, 1199)
         scope.launch { pagerState.animateScrollToPage(target) }
     }
 
+    fun stepPrev() {
+        if (isMonthView) {
+            jumpToMonth(displayedMonth.minusMonths(1))
+        } else {
+            val newDate = selectedDate.minusWeeks(1)
+            onSelectDate(newDate.format(DateTimeFormatter.ISO_LOCAL_DATE))
+            jumpToMonth(YearMonth.from(newDate))
+        }
+    }
+
+    fun stepNext() {
+        if (isMonthView) {
+            jumpToMonth(displayedMonth.plusMonths(1))
+        } else {
+            val newDate = selectedDate.plusWeeks(1)
+            onSelectDate(newDate.format(DateTimeFormatter.ISO_LOCAL_DATE))
+            jumpToMonth(YearMonth.from(newDate))
+        }
+    }
+
     LaunchedEffect(Unit) {
         if (selectedDateIso.isBlank()) onSelectDate(today.format(DateTimeFormatter.ISO_LOCAL_DATE))
     }
+
+    val isTodaySelected = selectedDate == today
+    val todayAccent = MaterialTheme.colorScheme.secondary
+    val summaryDark = MaterialTheme.colorScheme.background.let { (it.red + it.green + it.blue) / 3f < 0.4f }
 
     LazyColumn(
         modifier = Modifier
@@ -179,28 +222,27 @@ fun HomeCalendarScreen(
                 IconButton(
                     onClick = onOpenSearch,
                     modifier = Modifier.testTag("home_search_button")
-                ) {
-                    Icon(Icons.Rounded.Search, contentDescription = "Search scrims")
-                }
+                ) { Icon(Icons.Rounded.Search, contentDescription = "Search scrims") }
                 IconButton(
                     onClick = {
                         onSelectDate(today.format(DateTimeFormatter.ISO_LOCAL_DATE))
                         jumpToMonth(YearMonth.from(today))
                     },
                     modifier = Modifier.testTag("home_today_button")
-                ) {
-                    Icon(Icons.Rounded.Today, contentDescription = "Jump to today")
-                }
+                ) { Icon(Icons.Rounded.Today, contentDescription = "Jump to today") }
             }
         }
 
         // ---- Active Live Session Banner ----
         item {
             AnimatedVisibility(visible = liveSession.activeLobbyId != null) {
+                val livePal = lobbyAccentPalette("AUTO", liveSession.activeTimeLabel)
                 Surface(
-                    shape = RoundedCornerShape(22.dp),
-                    color = MaterialTheme.colorScheme.primaryContainer,
-                    modifier = Modifier.fillMaxWidth()
+                    shape = RoundedCornerShape(24.dp),
+                    color = livePal.container,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(1.2.dp, livePal.border, RoundedCornerShape(24.dp))
                 ) {
                     Row(
                         modifier = Modifier
@@ -212,21 +254,21 @@ fun HomeCalendarScreen(
                         Icon(
                             imageVector = Icons.Rounded.RadioButtonChecked,
                             contentDescription = "Live",
-                            tint = MaterialTheme.colorScheme.primary,
+                            tint = livePal.primary,
                             modifier = Modifier.size(22.dp)
                         )
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                "LIVE: ${liveSession.activeLobbyName}",
+                                "LIVE • ${liveSession.activeLobbyName}",
                                 style = MaterialTheme.typography.titleSmall,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                color = livePal.primary,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
                                 "${liveSession.activeTeamName} • M${liveSession.matchCount + 1} • ${liveSession.totalPoints} pts (${liveSession.totalKills}K)",
                                 style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
+                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f)
                             )
                         }
                         FilledTonalButton(
@@ -240,140 +282,136 @@ fun HomeCalendarScreen(
                         IconButton(
                             onClick = onStopLive,
                             modifier = Modifier.testTag("live_banner_stop_button")
-                        ) {
-                            Icon(Icons.Rounded.Stop, contentDescription = "Stop live session")
-                        }
+                        ) { Icon(Icons.Rounded.Stop, contentDescription = "Stop live session") }
                     }
                 }
             }
         }
 
-        // ---- Calendar Header & View Toggle ----
+        // ---- Distinct Calendar Card ----
         item {
-            Surface(
-                shape = RoundedCornerShape(26.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                tonalElevation = 1.dp,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+            FluidRevealCard(index = 0) {
+                Surface(
+                    shape = RoundedCornerShape(28.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                    tonalElevation = 2.dp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f), RoundedCornerShape(28.dp))
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Row(
+                            modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(12.dp))
-                                .clickable { showMonthYearPicker = true }
-                                .padding(horizontal = 6.dp, vertical = 4.dp)
+                            horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Icon(
-                                Icons.Rounded.CalendarMonth,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                text = "${displayedMonth.month.getDisplayName(TextStyle.FULL, Locale.ENGLISH)} ${displayedMonth.year}",
-                                style = MaterialTheme.typography.titleMedium
-                            )
-                        }
-                        Row {
-                            IconButton(
-                                onClick = { jumpToMonth(displayedMonth.minusMonths(1)) },
-                                modifier = Modifier.testTag("calendar_prev_month")
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .clickable { showMonthYearPicker = true }
+                                    .padding(horizontal = 6.dp, vertical = 4.dp)
                             ) {
-                                Icon(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, contentDescription = "Previous month")
+                                Icon(
+                                    Icons.Rounded.CalendarMonth,
+                                    contentDescription = null,
+                                    tint = todayAccent,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(text = headerLabel, style = MaterialTheme.typography.titleMedium)
                             }
-                            IconButton(
-                                onClick = { jumpToMonth(displayedMonth.plusMonths(1)) },
-                                modifier = Modifier.testTag("calendar_next_month")
-                            ) {
-                                Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = "Next month")
+                            Row {
+                                IconButton(
+                                    onClick = ::stepPrev,
+                                    modifier = Modifier.testTag("calendar_prev_button")
+                                ) { Icon(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, contentDescription = if (isMonthView) "Previous month" else "Previous week") }
+                                IconButton(
+                                    onClick = ::stepNext,
+                                    modifier = Modifier.testTag("calendar_next_button")
+                                ) { Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = if (isMonthView) "Next month" else "Next week") }
                             }
                         }
-                    }
 
-                    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                        SegmentedButton(
-                            selected = isMonthView,
-                            onClick = { isMonthView = true },
-                            shape = SegmentedButtonDefaults.itemShape(0, 2),
-                            modifier = Modifier.testTag("calendar_month_toggle")
-                        ) { Text("Month Grid") }
-                        SegmentedButton(
-                            selected = !isMonthView,
-                            onClick = { isMonthView = false },
-                            shape = SegmentedButtonDefaults.itemShape(1, 2),
-                            modifier = Modifier.testTag("calendar_week_toggle")
-                        ) { Text("Week Strip") }
-                    }
-
-                    // Weekday labels
-                    Row(modifier = Modifier.fillMaxWidth()) {
-                        listOf("M", "T", "W", "T", "F", "S", "S").forEach { d ->
-                            Text(
-                                text = d,
-                                modifier = Modifier.weight(1f),
-                                textAlign = TextAlign.Center,
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                            SegmentedButton(
+                                selected = isMonthView,
+                                onClick = { isMonthView = true },
+                                shape = SegmentedButtonDefaults.itemShape(0, 2),
+                                modifier = Modifier.testTag("calendar_month_toggle")
+                            ) { Text("Month Grid") }
+                            SegmentedButton(
+                                selected = !isMonthView,
+                                onClick = {
+                                    isMonthView = false
+                                    jumpToMonth(YearMonth.from(selectedDate))
+                                },
+                                shape = SegmentedButtonDefaults.itemShape(1, 2),
+                                modifier = Modifier.testTag("calendar_week_toggle")
+                            ) { Text("Week Strip") }
                         }
-                    }
 
-                    if (isMonthView) {
-                        HorizontalPager(
-                            state = pagerState,
-                            modifier = Modifier.fillMaxWidth()
-                        ) { page ->
-                            val month = baseMonth.plusMonths((page - MONTH_CENTER_PAGE).toLong())
-                            MonthGridCells(
-                                yearMonth = month,
-                                today = today,
-                                selectedDate = selectedDate,
-                                lobbiesByDate = lobbiesByDate,
-                                settings = settings,
-                                onDateTap = { date ->
-                                    onSelectDate(date.format(DateTimeFormatter.ISO_LOCAL_DATE))
-                                }
-                            )
-                        }
-                    } else {
-                        val monday = selectedDate.with(DayOfWeek.MONDAY)
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            for (i in 0..6) {
-                                val date = monday.plusDays(i.toLong())
-                                val iso = date.format(DateTimeFormatter.ISO_LOCAL_DATE)
-                                val dayLobbies = lobbiesByDate[iso].orEmpty()
-                                val dayScore = if (dayLobbies.isNotEmpty()) {
-                                    ScoringAndAnalytics.computeLogicalScore(dayLobbies.flatMap { it.matches }, settings.scoring)
-                                } else 0.0
-                                CalendarDayCell(
-                                    dayNumber = date.dayOfMonth,
-                                    isCurrentMonth = true,
-                                    isToday = date == today,
-                                    isSelected = date == selectedDate,
-                                    lobbyCount = dayLobbies.size,
-                                    hasBooyah = dayLobbies.any { it.booyahCount > 0 },
-                                    perfScore = dayScore,
+                        Row(modifier = Modifier.fillMaxWidth()) {
+                            listOf("M", "T", "W", "T", "F", "S", "S").forEach { d ->
+                                Text(
+                                    text = d,
                                     modifier = Modifier.weight(1f),
-                                    onClick = { onSelectDate(iso) }
+                                    textAlign = TextAlign.Center,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                         }
+
+                        if (isMonthView) {
+                            HorizontalPager(
+                                state = pagerState,
+                                modifier = Modifier.fillMaxWidth()
+                            ) { page ->
+                                val month = baseMonth.plusMonths((page - MONTH_CENTER_PAGE).toLong())
+                                MonthGridCells(
+                                    yearMonth = month,
+                                    today = today,
+                                    selectedDate = selectedDate,
+                                    lobbiesByDate = lobbiesByDate,
+                                    settings = settings,
+                                    onDateTap = { date ->
+                                        onSelectDate(date.format(DateTimeFormatter.ISO_LOCAL_DATE))
+                                    }
+                                )
+                            }
+                        } else {
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                for (i in 0..6) {
+                                    val date = weekMonday.plusDays(i.toLong())
+                                    val iso = date.format(DateTimeFormatter.ISO_LOCAL_DATE)
+                                    val dayLobbies = lobbiesByDate[iso].orEmpty()
+                                    val dayScore = if (dayLobbies.isNotEmpty()) {
+                                        ScoringAndAnalytics.computeLogicalScore(dayLobbies.flatMap { it.matches }, settings.scoring)
+                                    } else 0.0
+                                    CalendarDayCell(
+                                        dayNumber = date.dayOfMonth,
+                                        isCurrentMonth = true,
+                                        isToday = date == today,
+                                        isSelected = date == selectedDate,
+                                        lobbyCount = dayLobbies.size,
+                                        hasBooyah = dayLobbies.any { it.booyahCount > 0 },
+                                        perfScore = dayScore,
+                                        modifier = Modifier.weight(1f),
+                                        onClick = { onSelectDate(iso) }
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
         }
 
-        // ---- Instant Day Drill-Down Header ----
+        // ---- Instant Day Header ----
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -381,13 +419,25 @@ fun HomeCalendarScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(modifier = Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = ScoringAndAnalytics.formatFullDate(selectedDateIso),
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                        if (isTodaySelected) {
+                            Surface(color = todayAccent.copy(alpha = 0.16f), shape = RoundedCornerShape(50)) {
+                                Text(
+                                    "TODAY",
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = todayAccent
+                                )
+                            }
+                        }
+                    }
                     Text(
-                        text = ScoringAndAnalytics.formatFullDate(selectedDateIso),
-                        style = MaterialTheme.typography.titleMedium
-                    )
-                    Text(
-                        text = if (selectedDayLobbies.isEmpty()) "No Free Fire scrims logged"
-                        else "${selectedDayStats.lobbyCount} lobbies • ${selectedDayStats.matchCount} matches • ${selectedDayStats.mapsPlayed.joinToString(", ").ifBlank { "No maps" }}",
+                        text = if (selectedDayLobbies.isEmpty()) "Ready for daily tournament slots"
+                        else "${selectedDayStats.lobbyCount} lobbies • ${selectedDayStats.matchCount} matches • ${selectedDayStats.mapsPlayed.joinToString(", ").ifBlank { "No matches yet" }}",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -400,46 +450,153 @@ fun HomeCalendarScreen(
                 ) {
                     Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text("Add Lobby")
+                    Text("Custom")
                 }
             }
         }
 
-        // ---- Day Summary KPIs ----
-        if (selectedDayLobbies.isNotEmpty()) {
+        // ---- Visually Distinct Day Summary Bar (Separate Gradient Tonal Vibe!) ----
+        if (selectedDayLobbies.isNotEmpty() && selectedDayStats.matchCount > 0) {
             item {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        KpiMiniCard("Total Pts", "${selectedDayStats.totalPoints}", Modifier.weight(1f))
-                        KpiMiniCard("Kills", "${selectedDayStats.totalKills}", Modifier.weight(1f), accent = MaterialTheme.colorScheme.secondary)
-                        KpiMiniCard("Booyahs", "${selectedDayStats.booyahCount}", Modifier.weight(1f), icon = Icons.Rounded.EmojiEvents, accent = PodiumGold)
-                    }
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        KpiMiniCard("Perf. Index", "${"%.1f".format(Locale.ENGLISH, selectedDayStats.logicalPerformanceScore)}/100", Modifier.weight(1f))
-                        KpiMiniCard("Avg Rank", "#${"%.1f".format(Locale.ENGLISH, selectedDayStats.avgRank)}", Modifier.weight(1f))
-                        KpiMiniCard("Prize Won", ScoringAndAnalytics.formatCurrency(selectedDayStats.totalPrizeWon), Modifier.weight(1f))
+                FluidRevealCard(index = 1) {
+                    val gradientStart = if (summaryDark) Color(0xFF0E292B) else Color(0xFFE0F2F1)
+                    val gradientEnd = if (summaryDark) Color(0xFF19243D) else Color(0xFFE8EAF6)
+                    val barText = if (summaryDark) Color(0xFFE2F5F3) else Color(0xFF0F2F2E)
+                    val barSub = if (summaryDark) Color(0xFF9AC6C3) else Color(0xFF3E6160)
+                    val barBorder = if (summaryDark) Color(0xFF28585C) else Color(0xFF80CBC4)
+
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(24.dp))
+                            .background(Brush.horizontalGradient(listOf(gradientStart, gradientEnd)))
+                            .border(1.dp, barBorder, RoundedCornerShape(24.dp))
+                            .padding(horizontal = 16.dp, vertical = 14.dp)
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    "DAILY SUMMARY BAR",
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontWeight = FontWeight.Bold,
+                                        letterSpacing = 0.8.sp
+                                    ),
+                                    color = barSub
+                                )
+                                Text(
+                                    "Index ${"%.1f".format(Locale.ENGLISH, selectedDayStats.logicalPerformanceScore)}/100",
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontWeight = FontWeight.Bold,
+                                        fontFeatureSettings = "tnum"
+                                    ),
+                                    color = todayAccent
+                                )
+                            }
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                SummaryMetricColumn("Total Pts", "${selectedDayStats.totalPoints}", barText, barSub)
+                                SummaryMetricColumn("Kills", "${selectedDayStats.totalKills}", barText, barSub)
+                                SummaryMetricColumn("Booyahs", "${selectedDayStats.booyahCount}", PodiumGold, barSub)
+                                SummaryMetricColumn("Avg Rank", "#${"%.1f".format(Locale.ENGLISH, selectedDayStats.avgRank)}", barText, barSub)
+                                SummaryMetricColumn("Prize", ScoringAndAnalytics.formatCurrency(selectedDayStats.totalPrizeWon), barText, barSub)
+                            }
+                        }
                     }
                 }
             }
         }
 
-        // ---- Day Lobbies List ----
+        // ---- Default Daily Lobby Slots (3:00 PM • 6:00 PM • 9:00 PM) ----
+        if (settings.autoShowDailySlots && settings.dailySlots.any { it.enabled }) {
+            item {
+                val enabledSlots = settings.dailySlots.filter { it.enabled }
+                val missingSlots = enabledSlots.filter { slot ->
+                    selectedDayLobbies.none {
+                        it.timeLabel.equals(slot.timeLabel, ignoreCase = true) ||
+                            it.lobbyName.equals(slot.lobbyTitle, ignoreCase = true)
+                    }
+                }
+                if (missingSlots.isNotEmpty()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                "Default Scrim Slots",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            TextButton(onClick = { onLoadAllSlotsForDate(selectedDateIso) }) {
+                                Text("Add All (${missingSlots.size})")
+                            }
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            missingSlots.forEach { slot ->
+                                val pal = lobbyAccentPalette(slot.accentKey, slot.timeLabel)
+                                Surface(
+                                    shape = RoundedCornerShape(18.dp),
+                                    color = pal.container,
+                                    modifier = Modifier
+                                        .border(1.dp, pal.border, RoundedCornerShape(18.dp))
+                                        .fluidPressScale { onQuickOpenSlot(selectedDateIso, slot) }
+                                        .testTag("slot_chip_${slot.id}")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Box(Modifier.size(8.dp).clip(CircleShape).background(pal.primary))
+                                        Column {
+                                            Text(
+                                                slot.timeLabel,
+                                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                                color = pal.primary
+                                            )
+                                            Text(
+                                                "${slot.matchCount}M Preset",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // ---- Day Lobbies List (Color-Coded per Slot!) ----
         if (selectedDayLobbies.isEmpty()) {
             item {
                 EmptyVaultState(
-                    title = "No scrims on this date",
-                    subtitle = "Create a custom Free Fire lobby for this day or tap + Add Match to log your first Booyah!",
-                    actionLabel = "+ Add Lobby on This Date",
-                    onAction = { onAddLobbyOnDate(selectedDateIso) }
+                    title = "No lobbies opened on this date",
+                    subtitle = "Tap any Default Scrim Slot above (3 PM • 6 PM • 9 PM) to launch with its Free Fire map rotation pre-loaded!",
+                    actionLabel = "Load Today's Standard Slots",
+                    onAction = { onLoadAllSlotsForDate(selectedDateIso) }
                 )
             }
         } else {
-            items(selectedDayLobbies, key = { it.id }) { lobby ->
-                LobbySummaryCard(
-                    lobby = lobby,
-                    isLive = liveSession.activeLobbyId == lobby.id,
-                    onClick = { onOpenLobby(lobby.id) }
-                )
+            itemsIndexed(selectedDayLobbies, key = { _, l -> l.id }) { idx, lobby ->
+                FluidRevealCard(index = idx + 2) {
+                    LobbySummaryCard(
+                        lobby = lobby,
+                        isLive = liveSession.activeLobbyId == lobby.id,
+                        onClick = { onOpenLobby(lobby.id) }
+                    )
+                }
             }
         }
     }
@@ -454,6 +611,26 @@ fun HomeCalendarScreen(
             },
             onDismiss = { showMonthYearPicker = false }
         )
+    }
+}
+
+@Composable
+private fun SummaryMetricColumn(
+    label: String,
+    value: String,
+    valueColor: Color,
+    labelColor: Color
+) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(
+            value,
+            style = MaterialTheme.typography.titleMedium.copy(
+                fontWeight = FontWeight.Bold,
+                fontFeatureSettings = "tnum"
+            ),
+            color = valueColor
+        )
+        Text(label, style = MaterialTheme.typography.labelSmall, color = labelColor)
     }
 }
 
@@ -516,13 +693,16 @@ private fun CalendarDayCell(
     onClick: () -> Unit
 ) {
     val perfColor = PerformanceToneColor(perfScore)
+    val todayAccent = MaterialTheme.colorScheme.secondary
     val bg = when {
         isSelected -> MaterialTheme.colorScheme.primary
+        isToday -> todayAccent.copy(alpha = 0.14f)
         lobbyCount > 0 -> perfColor.copy(alpha = 0.14f)
         else -> Color.Transparent
     }
     val fg = when {
         isSelected -> MaterialTheme.colorScheme.onPrimary
+        isToday -> todayAccent
         isCurrentMonth -> MaterialTheme.colorScheme.onSurface
         else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
     }
@@ -532,7 +712,7 @@ private fun CalendarDayCell(
             .clip(RoundedCornerShape(14.dp))
             .background(bg)
             .then(
-                if (isToday && !isSelected) Modifier.border(1.4.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(14.dp))
+                if (isToday && !isSelected) Modifier.border(1.5.dp, todayAccent, RoundedCornerShape(14.dp))
                 else Modifier
             )
             .clickable(onClick = onClick)
@@ -580,34 +760,43 @@ fun LobbySummaryCard(
     isLive: Boolean = false,
     onClick: () -> Unit
 ) {
+    val pal = lobbyAccentPalette(lobby.lobbyAccentKey, lobby.timeLabel)
     Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(22.dp))
-            .clickable(onClick = onClick)
+            .clip(RoundedCornerShape(24.dp))
+            .border(1.2.dp, if (isLive) pal.primary else pal.border, RoundedCornerShape(24.dp))
+            .fluidPressScale(onClick)
             .testTag("lobby_card_${lobby.id}"),
-        shape = RoundedCornerShape(22.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        tonalElevation = if (isLive) 3.dp else 1.dp
+        shape = RoundedCornerShape(24.dp),
+        color = pal.container
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 14.dp),
+                .padding(horizontal = 14.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            // Left Slot Color Pill
+            Box(
+                modifier = Modifier
+                    .width(5.dp)
+                    .height(48.dp)
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(pal.primary)
+            )
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    if (isLive) {
-                        Box(
-                            Modifier
-                                .size(8.dp)
-                                .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.primary)
+                    Surface(color = pal.badgeBg, shape = RoundedCornerShape(50)) {
+                        Text(
+                            lobby.timeLabel,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = pal.primary
                         )
                     }
                     Text(
@@ -625,25 +814,25 @@ fun LobbySummaryCard(
                 }
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Icon(Icons.Rounded.Groups, contentDescription = null, modifier = Modifier.size(13.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Icon(Icons.Rounded.Groups, contentDescription = null, modifier = Modifier.size(13.dp), tint = pal.primary)
                     Text(
                         text = lobby.teamName,
                         style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary,
+                        color = pal.primary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                     Icon(Icons.Rounded.Schedule, contentDescription = null, modifier = Modifier.size(13.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     Text(
-                        text = lobby.timeLabel,
-                        style = MaterialTheme.typography.labelSmall,
+                        text = "${lobby.matches.size}/${lobby.plannedMatches}M",
+                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
                 Text(
-                    text = "${lobby.matches.size} matches • ${lobby.totalKills} kills • ${lobby.booyahCount} Booyah" +
+                    text = "${lobby.totalKills} kills • ${lobby.booyahCount} Booyah" +
                         if (lobby.organizer.isNotBlank()) " • ${lobby.organizer}" else "",
                     style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -658,14 +847,14 @@ fun LobbySummaryCard(
                         fontWeight = FontWeight.Bold,
                         fontFeatureSettings = "tnum"
                     ),
-                    color = MaterialTheme.colorScheme.primary
+                    color = pal.primary
                 )
                 Text("pts", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Icon(
                 imageVector = Icons.Rounded.ChevronRight,
                 contentDescription = "Open lobby",
-                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                tint = pal.primary.copy(alpha = 0.7f)
             )
         }
     }

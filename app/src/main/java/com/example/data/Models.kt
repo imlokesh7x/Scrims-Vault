@@ -9,9 +9,27 @@ object FreeFireDefaults {
         "Bermuda",
         "Purgatory",
         "Kalahari",
-        "Alpine",
         "NeXTerra",
-        "Bermuda Remastered"
+        "Solara",
+        "Alpine",
+        "Bermuda Remastered",
+        "Random"
+    )
+
+    val DEFAULT_6_MATCH_MAPS = listOf(
+        "Bermuda",
+        "Purgatory",
+        "Kalahari",
+        "NeXTerra",
+        "Solara",
+        "Random"
+    )
+
+    val DEFAULT_4_MATCH_MAPS = listOf(
+        "Bermuda",
+        "Purgatory",
+        "Kalahari",
+        "NeXTerra"
     )
 
     val DEFAULT_PLACEMENT_POINTS = mapOf(
@@ -28,21 +46,40 @@ object FreeFireDefaults {
         11 to 0,
         12 to 0
     )
+
+    val DEFAULT_DAILY_SLOTS = listOf(
+        DailyLobbySlotPreset(id = "slot_3pm", timeLabel = "3:00 PM", lobbyTitle = "3:00 PM Scrims", matchCount = 4, accentKey = "OCEAN"),
+        DailyLobbySlotPreset(id = "slot_6pm", timeLabel = "6:00 PM", lobbyTitle = "6:00 PM Scrims", matchCount = 6, accentKey = "AMBER"),
+        DailyLobbySlotPreset(id = "slot_9pm", timeLabel = "9:00 PM", lobbyTitle = "9:00 PM Scrims", matchCount = 6, accentKey = "IRIS")
+    )
 }
+
+data class DailyLobbySlotPreset(
+    val id: String = UUID.randomUUID().toString(),
+    val timeLabel: String,
+    val lobbyTitle: String,
+    val matchCount: Int = 6,
+    val accentKey: String = "AMBER",
+    val enabled: Boolean = true
+)
 
 enum class ThemeMode(val label: String) {
     SYSTEM("System"),
     LIGHT("Light"),
+    WARM_PAPER("Sand"),
     DARK("Dark"),
-    AMOLED("AMOLED Dark")
+    AMOLED("AMOLED")
 }
 
 enum class AccentPreset(val label: String, val primaryHex: Long, val secondaryHex: Long) {
     DYNAMIC_MONET("Material You", 0xFFFF6D00, 0xFF00897B),
     FF_ORANGE("FF Amber", 0xFFE65100, 0xFF00897B),
-    EMERALD("Emerald", 0xFF00796B, 0xFFF59E0B),
-    COBALT("Pixel Blue", 0xFF1565C0, 0xFFFF6D00),
-    CRIMSON("Crimson", 0xFFC62828, 0xFFF59E0B)
+    PIXEL_OCEAN("Pixel Ocean", 0xFF0277BD, 0xFF00BFA5),
+    SAGE_MINT("Sage Mint", 0xFF2E7D32, 0xFF558B2F),
+    ROYAL_IRIS("Royal Iris", 0xFF5E35B1, 0xFFEC407A),
+    CRIMSON_PRO("Crimson Pro", 0xFFC62828, 0xFFF59E0B),
+    SUNSET_ROSE("Sunset Rose", 0xFFD81B60, 0xFFFF8F00),
+    SLATE_MONO("Pixel Slate", 0xFF37474F, 0xFF00838F)
 }
 
 enum class IslandPreset(
@@ -127,12 +164,26 @@ data class DynamicIslandSettings(
     val autoDimInGame: Boolean = true
 )
 
+data class MapPresetConfig(
+    val sixMatchMaps: List<String> = FreeFireDefaults.DEFAULT_6_MATCH_MAPS,
+    val fourMatchMaps: List<String> = FreeFireDefaults.DEFAULT_4_MATCH_MAPS
+) {
+    fun mapForMatch(matchNumber: Int, lobbyPlannedMatches: Int): String {
+        val list = if (lobbyPlannedMatches == 4) fourMatchMaps else sixMatchMaps
+        val idx = (matchNumber - 1).coerceAtLeast(0)
+        return list.getOrNull(idx)?.takeIf { it.isNotBlank() } ?: "Random"
+    }
+}
+
 data class AppSettings(
     val onboardingCompleted: Boolean = false,
     val defaultTeamName: String = "",
     val teamLogoPath: String? = null,
     val recentTeamNames: List<String> = emptyList(),
     val customMaps: List<String> = emptyList(),
+    val mapPresets: MapPresetConfig = MapPresetConfig(),
+    val dailySlots: List<DailyLobbySlotPreset> = FreeFireDefaults.DEFAULT_DAILY_SLOTS,
+    val autoShowDailySlots: Boolean = true,
     val scoring: ScoringConfig = ScoringConfig(),
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val accentPreset: AccentPreset = AccentPreset.DYNAMIC_MONET,
@@ -170,6 +221,8 @@ data class ScrimLobby(
     val organizer: String = "",
     val slotNumber: String = "",
     val timeLabel: String = "6:00 PM",
+    val plannedMatches: Int = 6,
+    val lobbyAccentKey: String = "AUTO",
     val overallStanding: Int? = null,
     val top4PrizeEligible: Boolean = false,
     val entryFee: Double = 0.0,

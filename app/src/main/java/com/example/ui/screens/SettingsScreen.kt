@@ -104,6 +104,7 @@ fun SettingsScreen(
     onExportBackupZip: () -> Unit,
     onImportBackup: (Uri, Boolean) -> Unit,
     onExportCsvAll: () -> Unit,
+    onExportExcelAll: () -> Unit,
     onOpenPdfStudio: () -> Unit,
     onTestOverlay: () -> Unit,
     onShowMessage: (String) -> Unit,
@@ -114,6 +115,7 @@ fun SettingsScreen(
     var newMapInput by remember { mutableStateOf("") }
     var pendingImportUri by remember { mutableStateOf<Uri?>(null) }
     var showScoringDialog by remember { mutableStateOf(false) }
+    var showMapPresetsDialog by remember { mutableStateOf(false) }
 
     val logoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) onUpdateLogo(uri)
@@ -255,6 +257,31 @@ fun SettingsScreen(
                             }
                         )
                     }
+                }
+            }
+        }
+
+        // ---- Default Daily Lobby Slots & Editable Map Rotation Presets ----
+        item {
+            SettingsCard(title = "Daily Slots & Map Presets", icon = Icons.Rounded.SportsEsports) {
+                SettingSwitchRow("Show Default Slots (3 PM • 6 PM • 9 PM)", settings.autoShowDailySlots) { v ->
+                    onUpdateSettings { it.copy(autoShowDailySlots = v) }
+                }
+                Text(
+                    "6M Lobby: " + settings.mapPresets.sixMatchMaps.mapIndexed { i, m -> "M${i + 1} $m" }.joinToString(" • "),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    "4M Lobby: " + settings.mapPresets.fourMatchMaps.mapIndexed { i, m -> "M${i + 1} $m" }.joinToString(" • "),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                FilledTonalButton(
+                    onClick = { showMapPresetsDialog = true },
+                    modifier = Modifier.fillMaxWidth().testTag("settings_edit_map_presets_button")
+                ) {
+                    Text("Edit 6-Match & 4-Match Map Presets")
                 }
             }
         }
@@ -471,15 +498,32 @@ fun SettingsScreen(
                         Spacer(Modifier.width(4.dp))
                         Text("PDF Studio")
                     }
-                    OutlinedButton(onClick = onExportCsvAll, modifier = Modifier.weight(1f)) {
+                    FilledTonalButton(onClick = onExportExcelAll, modifier = Modifier.weight(1f).testTag("settings_export_excel_button")) {
                         Icon(Icons.Rounded.TableChart, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("CSV Sheet")
+                        Text("Excel (.xlsx)")
                     }
+                }
+                OutlinedButton(onClick = onExportCsvAll, modifier = Modifier.fillMaxWidth()) {
+                    Icon(Icons.Rounded.TableChart, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Export CSV Spreadsheet")
                 }
             }
         }
         item { Spacer(Modifier.height(12.dp)) }
+    }
+
+    if (showMapPresetsDialog) {
+        MapPresetsEditorDialog(
+            settings = settings,
+            onSave = { updatedPresets ->
+                onUpdateSettings { it.copy(mapPresets = updatedPresets) }
+                showMapPresetsDialog = false
+                onShowMessage("Map rotation presets updated")
+            },
+            onDismiss = { showMapPresetsDialog = false }
+        )
     }
 
     if (showScoringDialog) {
@@ -645,6 +689,76 @@ private fun ScoringTableEditorDialog(
                     )
                 )
             }) { Text("Save") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+    )
+}
+
+@Composable
+private fun MapPresetsEditorDialog(
+    settings: AppSettings,
+    onSave: (com.example.data.MapPresetConfig) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var sixMaps by remember { mutableStateOf(settings.mapPresets.sixMatchMaps.toMutableList()) }
+    var fourMaps by remember { mutableStateOf(settings.mapPresets.fourMatchMaps.toMutableList()) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Editable Map Presets") },
+        text = {
+            LazyColumn(
+                modifier = Modifier.height(380.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                item { Text("6-Match Lobby (e.g., 6:00 PM / 9:00 PM)", style = MaterialTheme.typography.titleSmall) }
+                items(6) { idx ->
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("M${idx + 1}", style = MaterialTheme.typography.labelLarge, modifier = Modifier.width(34.dp))
+                        OutlinedTextField(
+                            value = sixMaps.getOrElse(idx) { "Random" },
+                            onValueChange = { txt ->
+                                val next = sixMaps.toMutableList()
+                                while (next.size <= idx) next.add("Random")
+                                next[idx] = txt
+                                sixMaps = next
+                            },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+                item {
+                    Spacer(Modifier.height(6.dp))
+                    Text("4-Match Lobby (e.g., 3:00 PM)", style = MaterialTheme.typography.titleSmall)
+                }
+                items(4) { idx ->
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("M${idx + 1}", style = MaterialTheme.typography.labelLarge, modifier = Modifier.width(34.dp))
+                        OutlinedTextField(
+                            value = fourMaps.getOrElse(idx) { "Random" },
+                            onValueChange = { txt ->
+                                val next = fourMaps.toMutableList()
+                                while (next.size <= idx) next.add("Random")
+                                next[idx] = txt
+                                fourMaps = next
+                            },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                onSave(
+                    com.example.data.MapPresetConfig(
+                        sixMatchMaps = sixMaps.map { it.trim().ifBlank { "Random" } },
+                        fourMatchMaps = fourMaps.map { it.trim().ifBlank { "Random" } }
+                    )
+                )
+            }) { Text("Save Presets") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
     )
