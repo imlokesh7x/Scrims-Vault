@@ -391,22 +391,22 @@ data class PdfExportConfig(
     val targetDateIso: String? = null,
     val startDateIso: String? = null,
     val endDateIso: String? = null,
-    val reportTitle: String = "FF Scrim Log Performance Report",
-    val footerText: String = "Generated offline by FF Scrim Log • Competitive Free Fire Esports",
+    val reportTitle: String = "",
+    val footerText: String = "",
     val teamNameOverride: String? = null,
-    val includeLogo: Boolean = true,
+    val includeLogo: Boolean = false,
     val darkTheme: Boolean = false,
-    val accentColorHex: Long = 0xFFE65100,
+    val accentColorHex: Long = 0xFF00897B,
     val includeSummary: Boolean = true,
-    val includeDeltas: Boolean = true,
+    val includeDeltas: Boolean = false,
     val includeGraphs: Boolean = true,
     val includeMatchTables: Boolean = true,
-    val screenshotLayout: ScreenshotLayoutMode = ScreenshotLayoutMode.GRID_2,
-    val includeLobbyMetadata: Boolean = true,
-    val includePodiumFinancials: Boolean = true,
+    val screenshotLayout: ScreenshotLayoutMode = ScreenshotLayoutMode.NONE,
+    val includeLobbyMetadata: Boolean = false,
+    val includePodiumFinancials: Boolean = false,
     val pageSize: PdfPageSize = PdfPageSize.A4,
     val orientation: PdfOrientation = PdfOrientation.PORTRAIT,
-    val density: PdfDensity = PdfDensity.SPACIOUS
+    val density: PdfDensity = PdfDensity.COMPACT
 )
 
 data class BackupPayload(

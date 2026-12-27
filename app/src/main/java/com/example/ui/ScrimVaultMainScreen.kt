@@ -714,7 +714,7 @@ fun ScrimVaultMainScreen(
                 scope.launch {
                     showToast("Generating PDF report...")
                     val file = PdfReportGenerator.generatePdf(context, cfg, req.lobbies, settings, req.label)
-                    ResultCardGenerator.shareFile(context, file, "application/pdf", "Share FF Scrim Log PDF")
+                    ResultCardGenerator.shareFile(context, file, "application/pdf", "Share FF ScrimLog PDF")
                 }
             },
             onDismiss = { pdfRequest = null }

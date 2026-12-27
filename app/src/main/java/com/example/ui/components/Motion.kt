@@ -95,7 +95,7 @@ fun Modifier.motionBlur(radiusPx: Float): Modifier {
 }
 
 /**
- * Consistent FF Scrim Log brand mark rendered across headers, splash, onboarding, and sheets.
+ * Consistent FF ScrimLog brand mark rendered across headers, splash, onboarding, and sheets.
  */
 @Composable
 fun FfScrimLogLogo(
@@ -104,35 +104,38 @@ fun FfScrimLogLogo(
     showGlowRing: Boolean = false,
     modifier: Modifier = Modifier
 ) {
-    val accent = MaterialTheme.colorScheme.primary
+    val cyan = Color(0xFF22D3EE)
+    val teal = Color(0xFF14B8A6)
     Box(
         modifier = modifier
             .size(size)
             .clip(RoundedCornerShape(cornerRadius))
+            .background(Color(0xFF0B1114))
             .then(
                 if (showGlowRing) Modifier.border(
                     width = 1.6.dp,
-                    brush = Brush.linearGradient(listOf(accent, Color(0xFFFBBF24), accent)),
+                    brush = Brush.linearGradient(listOf(cyan, teal, cyan)),
                     shape = RoundedCornerShape(cornerRadius)
                 ) else Modifier.border(
-                    width = 0.8.dp,
-                    color = accent.copy(alpha = 0.28f),
+                    width = 0.9.dp,
+                    color = teal.copy(alpha = 0.45f),
                     shape = RoundedCornerShape(cornerRadius)
                 )
-            ),
+            )
+            .padding((size * 0.08f).coerceAtLeast(2.dp)),
         contentAlignment = Alignment.Center
     ) {
         Image(
-            painter = painterResource(R.drawable.scrim_vault_icon_1798376046440),
-            contentDescription = "FF Scrim Log logo",
-            contentScale = ContentScale.Crop,
+            painter = painterResource(R.drawable.ff_scrimlog_logo),
+            contentDescription = "FF ScrimLog logo",
+            contentScale = ContentScale.Fit,
             modifier = Modifier.fillMaxSize()
         )
     }
 }
 
 /**
- * Custom orbiting flame loader built around the FF Scrim Log brand emblem.
+ * Custom orbiting cyan/teal loader built around the FF ScrimLog brand emblem.
  */
 @Composable
 fun FfScrimLogLoader(
@@ -158,7 +161,7 @@ fun FfScrimLogLoader(
             val inset = stroke / 2f
             val arcSize = Size(this.size.width - stroke, this.size.height - stroke)
             drawArc(
-                color = Color(0xFFFF6D00).copy(alpha = 0.16f),
+                color = Color(0xFF14B8A6).copy(alpha = 0.18f),
                 startAngle = 0f,
                 sweepAngle = 360f,
                 useCenter = false,
@@ -168,7 +171,7 @@ fun FfScrimLogLoader(
             )
             drawArc(
                 brush = Brush.sweepGradient(
-                    listOf(Color.Transparent, Color(0xFFFF6D00), Color(0xFFFBBF24), Color.Transparent)
+                    listOf(Color.Transparent, Color(0xFF14B8A6), Color(0xFF22D3EE), Color.Transparent)
                 ),
                 startAngle = angle,
                 sweepAngle = 220f,
@@ -220,9 +223,9 @@ fun WelcomeSplashOverlay(
                 .background(
                     Brush.verticalGradient(
                         listOf(
-                            Color(0xFF14110E),
-                            Color(0xFF1E1610),
-                            Color(0xFF0F0E0D)
+                            Color(0xFF0A1014),
+                            Color(0xFF0E1B1E),
+                            Color(0xFF080C0E)
                         )
                     )
                 )
@@ -245,7 +248,7 @@ fun WelcomeSplashOverlay(
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Text(
-                        text = "FF Scrim Log",
+                        text = "FF ScrimLog",
                         style = MaterialTheme.typography.headlineLarge.copy(
                             fontWeight = FontWeight.ExtraBold,
                             letterSpacing = (-0.5).sp
@@ -255,7 +258,7 @@ fun WelcomeSplashOverlay(
                     Text(
                         text = if (teamName.isNotBlank()) "Welcome back, $teamName" else "Your competitive Free Fire scrim HQ",
                         style = MaterialTheme.typography.bodyMedium,
-                        color = Color(0xFFFFB74D),
+                        color = Color(0xFF22D3EE),
                         textAlign = TextAlign.Center
                     )
                     Text(
@@ -279,7 +282,7 @@ fun WelcomeSplashOverlay(
 }
 
 /**
- * Branded Exit Goodbye Banner Dialog shown when leaving FF Scrim Log from root Home.
+ * Branded Exit Goodbye Banner Dialog shown when leaving FF ScrimLog from root Home.
  */
 @Composable
 fun ExitGoodbyeDialog(

@@ -99,7 +99,7 @@ object ResultCardGenerator {
         var textX = 64f
         val logoBitmap = settings.teamLogoPath?.let { File(it) }?.takeIf { it.exists() }?.let {
             BitmapFactory.decodeFile(it.absolutePath)
-        } ?: BitmapFactory.decodeResource(context.resources, com.example.R.drawable.scrim_vault_icon_1798376046440)
+        } ?: BitmapFactory.decodeResource(context.resources, com.example.R.drawable.ff_scrimlog_logo)
         logoBitmap?.let { logo ->
             val frame = RectF(58f, 54f, 174f, 170f)
             canvas.drawRoundRect(frame, 24f, 24f, cardBg)
@@ -237,10 +237,10 @@ object ResultCardGenerator {
         val prizeStr = if (lobby.prizeWon > 0 || lobby.entryFee > 0) {
             "Prize ${ScoringAndAnalytics.formatCurrency(lobby.prizeWon, settings.currencySymbol)} (Net ${ScoringAndAnalytics.formatCurrency(lobby.netProfit, settings.currencySymbol)})   •   "
         } else ""
-        canvas.drawText("${prizeStr}Tracked offline with FF Scrim Log", 64f, footerY, Paint(subText).apply { textSize = 21f })
+        canvas.drawText("${prizeStr}Tracked offline with FF ScrimLog", 64f, footerY, Paint(subText).apply { textSize = 21f })
 
         val dir = File(context.cacheDir, "exports").apply { mkdirs() }
-        val file = File(dir, "FF_Scrim_Log_${ScoringAndAnalytics.sanitizeFolderName(lobby.lobbyName)}.png")
+        val file = File(dir, "FF_ScrimLog_${ScoringAndAnalytics.sanitizeFolderName(lobby.lobbyName)}.png")
         FileOutputStream(file).use { bitmap.compress(Bitmap.CompressFormat.PNG, 96, it) }
         bitmap.recycle()
         file

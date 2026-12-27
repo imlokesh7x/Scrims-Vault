@@ -3,6 +3,6 @@
     <item
         android:width="66dp"
         android:height="66dp"
-        android:drawable="@drawable/scrim_vault_icon_1798376046440"
+        android:drawable="@drawable/ff_scrimlog_logo"
         android:gravity="center" />
 </layer-list>

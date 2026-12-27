@@ -154,7 +154,7 @@ class LiveScrimService : Service() {
         val stopPending = actionPending(LiveSessionCoordinator.ACTION_STOP_LIVE, 104)
 
         val logoBitmap = runCatching {
-            android.graphics.BitmapFactory.decodeResource(resources, R.drawable.scrim_vault_icon_1798376046440)
+            android.graphics.BitmapFactory.decodeResource(resources, R.drawable.ff_scrimlog_logo)
         }.getOrNull()
 
         val builder = NotificationCompat.Builder(this, CHANNEL_ID)
@@ -162,7 +162,7 @@ class LiveScrimService : Service() {
             .setLargeIcon(logoBitmap)
             .setContentTitle(titleText)
             .setContentText(summaryLine)
-            .setSubText("FF Scrim Log • ${live.activeTimeLabel.ifBlank { "Live" }}")
+            .setSubText("FF ScrimLog • ${live.activeTimeLabel.ifBlank { "Live" }}")
             .setColor(prefs.accentColorHex.toInt())
             .setOngoing(true)
             .setOnlyAlertOnce(true)
@@ -176,7 +176,7 @@ class LiveScrimService : Service() {
             builder.setStyle(
                 NotificationCompat.BigTextStyle()
                     .bigText("$summaryLine\n$draftInfo$feedbackLine")
-                    .setSummaryText(live.activeTimeLabel.ifBlank { "FF Scrim Log" })
+                    .setSummaryText(live.activeTimeLabel.ifBlank { "FF ScrimLog" })
             )
         }
 

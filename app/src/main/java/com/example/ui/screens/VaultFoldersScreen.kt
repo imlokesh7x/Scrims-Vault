@@ -360,7 +360,7 @@ fun VaultFoldersScreen(
                         EmptyVaultState(
                             icon = Icons.Rounded.Folder,
                             title = "Vault is empty",
-                            subtitle = "Once you create a scrim lobby, FF Scrim Log automatically organizes it into Year / Month / Week / Day folders.",
+                            subtitle = "Once you create a scrim lobby, FF ScrimLog automatically organizes it into Year / Month / Week / Day folders.",
                             actionLabel = "+ Create First Lobby",
                             onAction = { onAddLobbyOnDate(java.time.LocalDate.now().toString()) }
                         )

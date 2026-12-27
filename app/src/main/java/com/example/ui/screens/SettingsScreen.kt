@@ -76,6 +76,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.AccentPreset
@@ -165,7 +166,11 @@ fun SettingsScreen(
     ) {
         item {
             Column {
-                Text("Settings", style = MaterialTheme.typography.headlineMedium)
+                Text(
+                    "Settings",
+                    style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onBackground
+                )
                 Text(
                     "Theme, Scoring, Storage Vault, Notification & Dynamic Island",
                     style = MaterialTheme.typography.labelSmall,
@@ -470,21 +475,54 @@ fun SettingsScreen(
                     style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilledTonalButton(onClick = onForceSave, modifier = Modifier.weight(1f)) {
-                        Icon(Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(16.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    FilledTonalButton(
+                        onClick = onForceSave,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
+                        modifier = Modifier.weight(1.22f)
+                    ) {
+                        Icon(Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(14.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("Save Now")
+                        Text(
+                            "Save Now",
+                            fontSize = 11.5.sp,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
-                    OutlinedButton(onClick = { folderPicker.launch(null) }, modifier = Modifier.weight(1f)) {
-                        Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp))
+                    OutlinedButton(
+                        onClick = { folderPicker.launch(null) },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
+                        modifier = Modifier.weight(0.95f)
+                    ) {
+                        Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(14.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("Folder")
+                        Text(
+                            "Folder",
+                            fontSize = 11.5.sp,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
-                    OutlinedButton(onClick = onRestoreFromStorage, modifier = Modifier.weight(1f)) {
-                        Icon(Icons.Rounded.Restore, contentDescription = null, modifier = Modifier.size(16.dp))
+                    OutlinedButton(
+                        onClick = onRestoreFromStorage,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Rounded.Restore, contentDescription = null, modifier = Modifier.size(14.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("Restore")
+                        Text(
+                            "Restore",
+                            fontSize = 11.5.sp,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
 
@@ -532,7 +570,7 @@ fun SettingsScreen(
                 StorageActionHintRow(
                     icon = Icons.Rounded.PictureAsPdf,
                     title = "PDF Export Studio",
-                    hint = "Formatted report with logo, KPIs, embedded charts & match tables",
+                    hint = "Minimal match results with single team name, line graph & breakdown",
                     buttonLabel = "PDF",
                     testTag = "settings_pdf_studio_button",
                     onClick = onOpenPdfStudio
@@ -590,7 +628,7 @@ fun SettingsScreen(
         AlertDialog(
             onDismissRequest = { pendingImportUri = null },
             title = { Text("Import Backup Mode") },
-            text = { Text("Choose how to import this FF Scrim Log backup:") },
+            text = { Text("Choose how to import this FF ScrimLog backup:") },
             confirmButton = {
                 TextButton(onClick = {
                     pendingImportUri = null

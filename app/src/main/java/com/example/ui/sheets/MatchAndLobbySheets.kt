@@ -573,7 +573,7 @@ fun GlobalSearchSheet(
                 .padding(bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Text("Search FF Scrim Log", style = MaterialTheme.typography.titleLarge)
+            Text("Search FF ScrimLog", style = MaterialTheme.typography.titleLarge)
             OutlinedTextField(
                 value = query,
                 onValueChange = { query = it },

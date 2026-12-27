@@ -274,7 +274,7 @@ object ScoringAndAnalytics {
         }
         val score = computeLogicalScore(lobby.matches, config)
         appendLine("Performance Index: *${"%.1f".format(Locale.ENGLISH, score)}/100*")
-        appendLine("_Tracked offline with FF Scrim Log_")
+        appendLine("_Tracked offline with FF ScrimLog_")
     }
 
     fun generateDayWhatsAppText(
@@ -299,6 +299,6 @@ object ScoringAndAnalytics {
         if (stats.totalPrizeWon > 0 || stats.totalEntryFees > 0) {
             appendLine("Prize Won: ${formatCurrency(stats.totalPrizeWon)} | Net: *${formatCurrency(stats.netProfit)}*")
         }
-        appendLine("_Tracked offline with FF Scrim Log_")
+        appendLine("_Tracked offline with FF ScrimLog_")
     }
 }

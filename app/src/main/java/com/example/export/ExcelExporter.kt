@@ -37,7 +37,7 @@ object ExcelExporter {
             .ifBlank { settings.defaultTeamName.ifBlank { "Free Fire Squad" } }
 
         val summaryRows = listOf(
-            listOf<Any>("FF Scrim Log — Esports Report", ""),
+            listOf<Any>("FF ScrimLog — Esports Report", ""),
             listOf("Scope / Label", label),
             listOf("Team Name(s)", teamTitle),
             listOf("Exported At", SimpleDateFormat("dd MMM yyyy hh:mm a", Locale.ENGLISH).format(Date())),

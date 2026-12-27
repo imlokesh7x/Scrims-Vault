@@ -208,8 +208,9 @@ fun HomeCalendarScreen(
                 )
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "FF Scrim Log",
+                        text = "FF ScrimLog",
                         style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
+                        color = MaterialTheme.colorScheme.onBackground,
                         maxLines = 1
                     )
                     Text(

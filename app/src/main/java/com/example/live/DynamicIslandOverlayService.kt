@@ -141,12 +141,12 @@ class DynamicIslandOverlayService : Service() {
 
     private fun buildMinimalNotification(): Notification {
         val logoBitmap = runCatching {
-            android.graphics.BitmapFactory.decodeResource(resources, com.example.R.drawable.scrim_vault_icon_1798376046440)
+            android.graphics.BitmapFactory.decodeResource(resources, com.example.R.drawable.ff_scrimlog_logo)
         }.getOrNull()
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_menu_view)
             .setLargeIcon(logoBitmap)
-            .setContentTitle("FF Scrim Log Pill Active")
+            .setContentTitle("FF ScrimLog Pill Active")
             .setContentText("Tap pill near camera cutout to quick-log")
             .setPriority(NotificationCompat.PRIORITY_MIN)
             .setOngoing(true)
@@ -192,11 +192,12 @@ class DynamicIslandOverlayService : Service() {
             layoutParams = LinearLayout.LayoutParams(size, size).apply {
                 marginEnd = dp(6f)
             }
-            setImageResource(com.example.R.drawable.scrim_vault_icon_1798376046440)
-            scaleType = android.widget.ImageView.ScaleType.CENTER_CROP
+            setImageResource(com.example.R.drawable.ff_scrimlog_logo)
+            scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
             clipToOutline = true
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
+                setColor(Color.parseColor("#0B1114"))
             }
         }
         val label = TextView(this).apply {

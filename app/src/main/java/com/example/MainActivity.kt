@@ -5,9 +5,13 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.live.LiveSessionCoordinator
 import com.example.ui.ScrimVaultMainScreen
@@ -29,11 +33,17 @@ class MainActivity : ComponentActivity() {
                 themeMode = settings.themeMode,
                 accentPreset = settings.accentPreset
             ) {
-                ScrimVaultMainScreen(
-                    repository = app.repository,
-                    deepLinkLobbyId = deepLinkLobbyId,
-                    onConsumeDeepLink = { deepLinkLobbyId = null }
-                )
+                Surface(
+                    modifier = Modifier.fillMaxSize(),
+                    color = MaterialTheme.colorScheme.background,
+                    contentColor = MaterialTheme.colorScheme.onBackground
+                ) {
+                    ScrimVaultMainScreen(
+                        repository = app.repository,
+                        deepLinkLobbyId = deepLinkLobbyId,
+                        onConsumeDeepLink = { deepLinkLobbyId = null }
+                    )
+                }
             }
         }
     }

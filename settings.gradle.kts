@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "FF Scrim Log"
+rootProject.name = "FF ScrimLog"
 
 include(":app")

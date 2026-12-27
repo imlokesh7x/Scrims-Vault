@@ -73,6 +73,7 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.rememberAsyncImagePainter
 import com.example.data.AppSettings
@@ -152,21 +153,33 @@ fun LobbyDetailScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 IconButton(onClick = onBack, modifier = Modifier.testTag("lobby_back_button")) {
-                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
+                    Icon(
+                        Icons.AutoMirrored.Rounded.ArrowBack,
+                        contentDescription = "Back",
+                        tint = MaterialTheme.colorScheme.onBackground
+                    )
                 }
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(lobby.lobbyName, style = MaterialTheme.typography.titleLarge, maxLines = 1)
+                Column(modifier = Modifier.weight(1f).padding(end = 4.dp)) {
                     Text(
-                        "${ScoringAndAnalytics.formatShortDate(lobby.dateIso)} • ${lobby.timeLabel} • ${lobby.plannedMatches}M Format",
+                        lobby.lobbyName,
+                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.onBackground,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        "${ScoringAndAnalytics.formatShortDate(lobby.dateIso)} • ${lobby.timeLabel} • ${lobby.plannedMatches}M",
                         style = MaterialTheme.typography.labelSmall,
-                        color = pal.primary
+                        color = pal.primary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
                 IconButton(onClick = onEditLobby, modifier = Modifier.testTag("lobby_edit_button")) {
-                    Icon(Icons.Rounded.Edit, contentDescription = "Edit lobby")
+                    Icon(Icons.Rounded.Edit, contentDescription = "Edit lobby", tint = MaterialTheme.colorScheme.onBackground)
                 }
                 IconButton(onClick = { showMoveDialog = true }, modifier = Modifier.testTag("lobby_move_button")) {
-                    Icon(Icons.Rounded.DriveFileMove, contentDescription = "Move date")
+                    Icon(Icons.Rounded.DriveFileMove, contentDescription = "Move date", tint = MaterialTheme.colorScheme.onBackground)
                 }
                 IconButton(onClick = { showDeleteConfirm = true }, modifier = Modifier.testTag("lobby_delete_button")) {
                     Icon(Icons.Rounded.Delete, contentDescription = "Delete lobby", tint = MaterialTheme.colorScheme.error)
@@ -455,7 +468,11 @@ fun LobbyDetailScreen(
 
         // ---- Matches List ----
         item {
-            Text("Match Results (${lobby.matches.size})", style = MaterialTheme.typography.titleMedium)
+            Text(
+                "Match Results (${lobby.matches.size})",
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                color = MaterialTheme.colorScheme.onBackground
+            )
         }
 
         if (lobby.matches.isEmpty()) {
