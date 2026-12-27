@@ -1,0 +1,152 @@
+name: Build ScrimVault FF APK
+
+on:
+  push:
+    branches:
+      - main
+      - master
+  pull_request:
+    branches:
+      - main
+      - master
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-apk:
+    name: Compile & Export Android APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK 37.0 & Build-Tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
+          echo "Using ANDROID_SDK_ROOT=${SDK_ROOT}"
+
+          # Ensure licenses are accepted so Gradle never fails with license errors
+          yes | sdkmanager --licenses > /dev/null 2>&1 || true
+
+          # Always install platform-tools
+          sdkmanager "platform-tools"
+
+          # Resolve exact API 37 platform package (e.g., platforms;android-37.0 or platforms;android-37)
+          PLATFORM_PKG=$(sdkmanager --list | awk '{print $1}' | grep -E '^platforms;android-37(\.0)?$' | sort -u | head -n 1 || true)
+          if [ -z "${PLATFORM_PKG}" ]; then
+            PLATFORM_PKG="platforms;android-37.0"
+          fi
+          echo "Installing ${PLATFORM_PKG}"
+          sdkmanager "${PLATFORM_PKG}"
+
+          # Resolve matching Build-Tools 37.x (fallback to 36.0.0 if needed)
+          BT_PKG=$(sdkmanager --list | awk '{print $1}' | grep -E '^build-tools;37\.' | sort -V | tail -n 1 || true)
+          if [ -z "${BT_PKG}" ]; then
+            BT_PKG=$(sdkmanager --list | awk '{print $1}' | grep -E '^build-tools;36\.' | sort -V | tail -n 1 || true)
+          fi
+          if [ -z "${BT_PKG}" ]; then
+            BT_PKG="build-tools;36.0.0"
+          fi
+          echo "Installing ${BT_PKG}"
+          sdkmanager "${BT_PKG}"
+
+          # Export SDK paths explicitly for Gradle
+          echo "ANDROID_HOME=${SDK_ROOT}" >> "${GITHUB_ENV}"
+          echo "ANDROID_SDK_ROOT=${SDK_ROOT}" >> "${GITHUB_ENV}"
+
+          echo "Installed platforms:"
+          ls -1 "${SDK_ROOT}/platforms"
+          echo "Installed build-tools:"
+          ls -1 "${SDK_ROOT}/build-tools"
+
+      - name: Prepare Gradle wrapper, env & debug signing keystore
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Ensure gradlew is executable
+          chmod +x ./gradlew
+
+          # Never let a stale Windows/local machine local.properties break CI SDK lookup
+          rm -f local.properties
+
+          # Provide .env from .env.example if absent for the Secrets Gradle Plugin
+          if [ ! -f .env ] && [ -f .env.example ]; then
+            cp .env.example .env
+          fi
+
+          # Restore debug.keystore from debug.keystore.base64 (gitignored) or generate a fresh one
+          if [ -s debug.keystore.base64 ]; then
+            echo "Restoring debug.keystore from debug.keystore.base64..."
+            tr -d '\r\n ' < debug.keystore.base64 | base64 -d > debug.keystore
+          else
+            echo "Generating fallback debug.keystore with keytool..."
+            keytool -genkeypair -v \
+              -keystore debug.keystore \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
+
+          ls -lh debug.keystore
+
+      - name: Set up Gradle & cache
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Build Debug APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./gradlew :app:assembleDebug \
+            --stacktrace \
+            --no-daemon \
+            -Dorg.gradle.jvmargs="-Xmx3g -Dfile.encoding=UTF-8"
+
+      - name: Verify APK output & write summary
+        id: verify_apk
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK_PATH="app/build/outputs/apk/debug/app-debug.apk"
+          if [ ! -f "${APK_PATH}" ]; then
+            echo "::error::Expected APK not found at ${APK_PATH}"
+            find app/build/outputs -maxdepth 4 -type f || true
+            exit 1
+          fi
+          APK_SIZE=$(du -h "${APK_PATH}" | cut -f1)
+          echo "apk_size=${APK_SIZE}" >> "${GITHUB_OUTPUT}"
+          echo "### ScrimVault FF APK Built Successfully" >> "${GITHUB_STEP_SUMMARY}"
+          echo "- **File:** \`app-debug.apk\`" >> "${GITHUB_STEP_SUMMARY}"
+          echo "- **Size:** ${APK_SIZE}" >> "${GITHUB_STEP_SUMMARY}"
+          echo "- **Target SDK:** 37 (minSdk 24)" >> "${GITHUB_STEP_SUMMARY}"
+          echo "- **Download:** Scroll down to **Artifacts** on this run page and click **ScrimVault-FF-APK**." >> "${GITHUB_STEP_SUMMARY}"
+
+      - name: Upload downloadable APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ScrimVault-FF-APK
+          path: app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 90
+          if-no-files-found: error
