@@ -1,0 +1,531 @@
+package com.example.ui
+
+import android.Manifest
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.Crossfade
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Analytics
+import androidx.compose.material.icons.outlined.CalendarMonth
+import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Analytics
+import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.PdfScope
+import com.example.data.ScrimLobby
+import com.example.data.ScrimMatch
+import com.example.data.ScrimRepository
+import com.example.export.PdfReportGenerator
+import com.example.export.ResultCardGenerator
+import com.example.live.LiveSessionCoordinator
+import com.example.ui.screens.AnalyticsScreen
+import com.example.ui.screens.HomeCalendarScreen
+import com.example.ui.screens.LobbyDetailScreen
+import com.example.ui.screens.OnboardingScreen
+import com.example.ui.screens.SettingsScreen
+import com.example.ui.screens.VaultFoldersScreen
+import com.example.ui.sheets.GlobalSearchSheet
+import com.example.ui.sheets.LobbyEditorSheet
+import com.example.ui.sheets.PdfExportStudioSheet
+import com.example.ui.sheets.QuickAddEditMatchSheet
+import kotlinx.coroutines.launch
+import java.time.LocalDate
+
+enum class ScrimTab(
+    val label: String,
+    val selectedIcon: ImageVector,
+    val unselectedIcon: ImageVector
+) {
+    HOME("Home", Icons.Rounded.CalendarMonth, Icons.Outlined.CalendarMonth),
+    VAULT("Vault", Icons.Rounded.Folder, Icons.Outlined.Folder),
+    ANALYTICS("Analytics", Icons.Rounded.Analytics, Icons.Outlined.Analytics),
+    SETTINGS("Settings", Icons.Rounded.Settings, Icons.Outlined.Settings)
+}
+
+private data class PdfStudioRequest(
+    val scope: PdfScope,
+    val lobbies: List<ScrimLobby>,
+    val label: String
+)
+
+@Composable
+fun ScrimVaultMainScreen(
+    repository: ScrimRepository,
+    deepLinkLobbyId: String? = null,
+    onConsumeDeepLink: () -> Unit = {}
+) {
+    val context = LocalContext.current
+    val haptics = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    val initialized by repository.initialized.collectAsStateWithLifecycle()
+    val settings by repository.settings.collectAsStateWithLifecycle()
+    val lobbies by repository.lobbies.collectAsStateWithLifecycle()
+    val storageHealth by repository.storageHealth.collectAsStateWithLifecycle()
+    val liveSession by repository.liveSession.collectAsStateWithLifecycle()
+
+    var currentTab by remember { mutableStateOf(ScrimTab.HOME) }
+    var selectedDateIso by remember { mutableStateOf(LocalDate.now().toString()) }
+    var openedLobbyId by remember { mutableStateOf<String?>(null) }
+
+    var showSearchSheet by remember { mutableStateOf(false) }
+    var lobbySheetTarget by remember { mutableStateOf<ScrimLobby?>(null) }
+    var showCreateLobbySheet by remember { mutableStateOf(false) }
+    var createLobbyDateIso by remember { mutableStateOf(LocalDate.now().toString()) }
+
+    var showMatchSheet by remember { mutableStateOf(false) }
+    var matchSheetLobbyId by remember { mutableStateOf<String?>(null) }
+    var matchSheetEditTarget by remember { mutableStateOf<ScrimMatch?>(null) }
+    var pdfRequest by remember { mutableStateOf<PdfStudioRequest?>(null) }
+
+    val notifPermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { }
+
+    // Handle deep link from live notification or Dynamic Island
+    LaunchedEffect(deepLinkLobbyId, lobbies) {
+        if (!deepLinkLobbyId.isNullOrBlank() && lobbies.any { it.id == deepLinkLobbyId }) {
+            openedLobbyId = deepLinkLobbyId
+            onConsumeDeepLink()
+        }
+    }
+
+    // Collect repo messages & 5-second Undo events
+    LaunchedEffect(Unit) {
+        launch {
+            repository.messages.collect { msg ->
+                snackbarHostState.showSnackbar(msg, duration = SnackbarDuration.Short)
+            }
+        }
+        launch {
+            repository.undoEvents.collect { evt ->
+                val result = snackbarHostState.showSnackbar(
+                    message = evt.message,
+                    actionLabel = "UNDO",
+                    duration = SnackbarDuration.Long
+                )
+                if (result == SnackbarResult.ActionPerformed) {
+                    evt.restoreAction()
+                }
+            }
+        }
+    }
+
+    fun showToast(message: String) {
+        scope.launch { snackbarHostState.showSnackbar(message, duration = SnackbarDuration.Short) }
+    }
+
+    if (!initialized) {
+        Box(modifier = Modifier.fillMaxSize())
+        return
+    }
+
+    if (!settings.onboardingCompleted) {
+        OnboardingScreen(
+            settings = settings,
+            onConnectFolder = { uri -> scope.launch { repository.connectSafFolder(uri) } },
+            onRestoreFromStorage = { repository.restoreFromDeviceStorage() },
+            onComplete = { teamName, logoUri ->
+                scope.launch { repository.completeOnboarding(teamName, logoUri) }
+            }
+        )
+        return
+    }
+
+    val openedLobby = openedLobbyId?.let { id -> lobbies.firstOrNull { it.id == id } }
+    if (openedLobby != null) {
+        LobbyDetailScreen(
+            lobby = openedLobby,
+            settings = settings,
+            isLiveActive = liveSession.activeLobbyId == openedLobby.id,
+            onBack = { openedLobbyId = null },
+            onEditLobby = {
+                lobbySheetTarget = openedLobby
+                showCreateLobbySheet = true
+            },
+            onDeleteLobby = {
+                val idToDelete = openedLobby.id
+                openedLobbyId = null
+                scope.launch { repository.deleteLobby(idToDelete) }
+            },
+            onMoveLobbyDate = { newDate ->
+                scope.launch { repository.moveLobbyToDate(openedLobby.id, newDate) }
+            },
+            onToggleLive = {
+                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                if (liveSession.activeLobbyId == openedLobby.id) {
+                    LiveSessionCoordinator.stopAll(context)
+                    showToast("Stopped Live Scrim Tracker")
+                } else {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    }
+                    LiveSessionCoordinator.startLiveForLobby(context, openedLobby.id)
+                    showToast("Live Tracker started for ${openedLobby.lobbyName}")
+                }
+            },
+            onAddMatch = {
+                matchSheetLobbyId = openedLobby.id
+                matchSheetEditTarget = null
+                showMatchSheet = true
+            },
+            onEditMatch = { m ->
+                matchSheetLobbyId = openedLobby.id
+                matchSheetEditTarget = m
+                showMatchSheet = true
+            },
+            onDeleteMatch = { m ->
+                scope.launch { repository.deleteMatch(openedLobby.id, m.id) }
+            },
+            onReorderMatch = { m, moveUp ->
+                scope.launch { repository.reorderMatch(openedLobby.id, m.id, moveUp) }
+            },
+            onRotateScreenshot = { m ->
+                scope.launch { repository.transformMatchScreenshot(openedLobby.id, m.id, rotateDegrees = 90f) }
+            },
+            onCropScreenshot = { m ->
+                scope.launch { repository.transformMatchScreenshot(openedLobby.id, m.id, crop16x9 = true) }
+            },
+            onOpenPdfStudio = {
+                pdfRequest = PdfStudioRequest(PdfScope.LOBBY, listOf(openedLobby), openedLobby.lobbyName)
+            },
+            onSharePngCard = {
+                scope.launch {
+                    val file = ResultCardGenerator.generateLobbyPngCard(context, openedLobby, settings)
+                    ResultCardGenerator.shareFile(context, file, "image/png", "Share Result Card")
+                }
+            },
+            onShowMessage = ::showToast
+        )
+    } else {
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val useRail = maxWidth >= 600.dp
+
+            Row(modifier = Modifier.fillMaxSize()) {
+                if (useRail) {
+                    NavigationRail(
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .windowInsetsPadding(WindowInsets.safeDrawing)
+                    ) {
+                        ScrimTab.entries.forEach { tab ->
+                            val selected = currentTab == tab
+                            NavigationRailItem(
+                                selected = selected,
+                                onClick = { currentTab = tab },
+                                icon = {
+                                    Icon(
+                                        imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                        contentDescription = tab.label
+                                    )
+                                },
+                                label = { Text(tab.label) },
+                                modifier = Modifier.testTag("nav_rail_${tab.name.lowercase()}")
+                            )
+                        }
+                    }
+                }
+
+                Scaffold(
+                    modifier = Modifier.weight(1f),
+                    containerColor = MaterialTheme.colorScheme.background,
+                    contentWindowInsets = WindowInsets.safeDrawing,
+                    snackbarHost = { SnackbarHost(snackbarHostState) },
+                    floatingActionButton = {
+                        if (currentTab != ScrimTab.SETTINGS) {
+                            ExtendedFloatingActionButton(
+                                onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    matchSheetLobbyId = liveSession.activeLobbyId
+                                        ?: lobbies.firstOrNull { it.dateIso == selectedDateIso }?.id
+                                        ?: lobbies.firstOrNull()?.id
+                                    matchSheetEditTarget = null
+                                    showMatchSheet = true
+                                },
+                                icon = { Icon(Icons.Rounded.Add, contentDescription = null) },
+                                text = { Text("Add Match") },
+                                shape = RoundedCornerShape(20.dp),
+                                modifier = Modifier.testTag("fab_add_match")
+                            )
+                        }
+                    },
+                    bottomBar = {
+                        if (!useRail) {
+                            NavigationBar(windowInsets = WindowInsets.navigationBars) {
+                                ScrimTab.entries.forEach { tab ->
+                                    val selected = currentTab == tab
+                                    NavigationBarItem(
+                                        selected = selected,
+                                        onClick = { currentTab = tab },
+                                        icon = {
+                                            Icon(
+                                                imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                                contentDescription = tab.label
+                                            )
+                                        },
+                                        label = { Text(tab.label) },
+                                        modifier = Modifier.testTag("nav_bar_${tab.name.lowercase()}")
+                                    )
+                                }
+                            }
+                        }
+                    }
+                ) { innerPadding ->
+                    Crossfade(targetState = currentTab, label = "tab_crossfade") { tab ->
+                        when (tab) {
+                            ScrimTab.HOME -> HomeCalendarScreen(
+                                lobbies = lobbies,
+                                settings = settings,
+                                liveSession = liveSession,
+                                selectedDateIso = selectedDateIso,
+                                onSelectDate = { selectedDateIso = it },
+                                onOpenLobby = { openedLobbyId = it },
+                                onAddLobbyOnDate = { date ->
+                                    createLobbyDateIso = date
+                                    lobbySheetTarget = null
+                                    showCreateLobbySheet = true
+                                },
+                                onOpenSearch = { showSearchSheet = true },
+                                onStopLive = { LiveSessionCoordinator.stopAll(context) },
+                                contentPadding = innerPadding
+                            )
+                            ScrimTab.VAULT -> VaultFoldersScreen(
+                                lobbies = lobbies,
+                                settings = settings,
+                                onOpenLobby = { openedLobbyId = it },
+                                onAddLobbyOnDate = { date ->
+                                    createLobbyDateIso = date
+                                    lobbySheetTarget = null
+                                    showCreateLobbySheet = true
+                                },
+                                onExportPdfScope = { pdfScope, scopeLobbies, label ->
+                                    pdfRequest = PdfStudioRequest(pdfScope, scopeLobbies, label)
+                                },
+                                onExportCsvScope = { scopeLobbies, label ->
+                                    scope.launch {
+                                        val csv = repository.exportCsvFile(scopeLobbies, label)
+                                        ResultCardGenerator.shareFile(context, csv, "text/csv", "Export CSV")
+                                    }
+                                },
+                                contentPadding = innerPadding
+                            )
+                            ScrimTab.ANALYTICS -> AnalyticsScreen(
+                                lobbies = lobbies,
+                                settings = settings,
+                                onOpenLobby = { openedLobbyId = it },
+                                onExportPdf = { pdfScope, scopeLobbies, label ->
+                                    pdfRequest = PdfStudioRequest(pdfScope, scopeLobbies, label)
+                                },
+                                contentPadding = innerPadding
+                            )
+                            ScrimTab.SETTINGS -> SettingsScreen(
+                                settings = settings,
+                                storageHealth = storageHealth,
+                                onUpdateSettings = { transform -> scope.launch { repository.updateSettings(transform) } },
+                                onUpdateLogo = { uri -> scope.launch { repository.updateTeamLogo(uri) } },
+                                onAddCustomMap = { map -> scope.launch { repository.addCustomMap(map) } },
+                                onRemoveCustomMap = { map -> scope.launch { repository.removeCustomMap(map) } },
+                                onRecalculateAll = { scope.launch { repository.recalculateAllHistoricalRecords() } },
+                                onConnectFolder = { uri -> scope.launch { repository.connectSafFolder(uri) } },
+                                onForceSave = { scope.launch { repository.forceSaveAll() } },
+                                onRestoreFromStorage = {
+                                    scope.launch {
+                                        val s = repository.restoreFromDeviceStorage()
+                                        showToast(
+                                            if (s.lobbiesRecovered > 0) "Restored ${s.lobbiesRecovered} lobbies (${s.matchesRecovered} matches)"
+                                            else "No existing backup found in Documents/ScrimVault_FF"
+                                        )
+                                    }
+                                },
+                                onExportBackupJson = {
+                                    scope.launch {
+                                        val f = repository.exportBackupJsonFile()
+                                        ResultCardGenerator.shareFile(context, f, "application/json", "Export JSON Backup")
+                                    }
+                                },
+                                onExportBackupZip = {
+                                    scope.launch {
+                                        val f = repository.exportBackupZipFile()
+                                        ResultCardGenerator.shareFile(context, f, "application/zip", "Export ZIP Backup")
+                                    }
+                                },
+                                onImportBackup = { uri, overwrite ->
+                                    scope.launch {
+                                        val payload = repository.storageManager.importBackupFromUri(uri)
+                                        if (payload != null) {
+                                            val count = repository.applyImportedPayload(payload, overwrite)
+                                            showToast("Imported $count lobbies successfully")
+                                        } else {
+                                            showToast("Could not parse backup file")
+                                        }
+                                    }
+                                },
+                                onExportCsvAll = {
+                                    scope.launch {
+                                        val csv = repository.exportCsvFile(lobbies, "All_Scrims")
+                                        ResultCardGenerator.shareFile(context, csv, "text/csv", "Export All Scrims CSV")
+                                    }
+                                },
+                                onOpenPdfStudio = {
+                                    pdfRequest = PdfStudioRequest(PdfScope.CUSTOM, lobbies, "Full Vault Report")
+                                },
+                                onTestOverlay = {
+                                    if (!LiveSessionCoordinator.canDrawOverlays(context)) {
+                                        showToast("Grant Overlay permission first to display Dynamic Island pill")
+                                    } else {
+                                        val activeId = liveSession.activeLobbyId ?: lobbies.firstOrNull()?.id
+                                        if (activeId != null) {
+                                            LiveSessionCoordinator.startLiveForLobby(context, activeId)
+                                        } else {
+                                            LiveSessionCoordinator.startOverlayOnly(context)
+                                        }
+                                        showToast("Dynamic Island pill launched! Tap to expand or double-tap to hide 60s.")
+                                    }
+                                },
+                                onShowMessage = ::showToast,
+                                contentPadding = innerPadding
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // ---- Shared Modals & Sheets (also accessible over LobbyDetailScreen) ----
+    if (showCreateLobbySheet) {
+        LobbyEditorSheet(
+            existingLobby = lobbySheetTarget,
+            defaultDateIso = createLobbyDateIso,
+            settings = settings,
+            onSave = { savedLobby ->
+                showCreateLobbySheet = false
+                lobbySheetTarget = null
+                scope.launch {
+                    val saved = repository.createOrUpdateLobby(savedLobby)
+                    selectedDateIso = saved.dateIso
+                    if (openedLobbyId == null) openedLobbyId = saved.id
+                    showToast("Saved \"${saved.lobbyName}\"")
+                }
+            },
+            onDismiss = {
+                showCreateLobbySheet = false
+                lobbySheetTarget = null
+            }
+        )
+    }
+
+    if (showMatchSheet) {
+        QuickAddEditMatchSheet(
+            lobbies = lobbies,
+            initialLobbyId = matchSheetLobbyId,
+            existingMatch = matchSheetEditTarget,
+            defaultDateIso = selectedDateIso,
+            settings = settings,
+            onCreateQuickLobby = { name, team ->
+                repository.createOrUpdateLobby(
+                    ScrimLobby(
+                        dateIso = selectedDateIso,
+                        lobbyName = name,
+                        teamName = team.ifBlank { settings.defaultTeamName.ifBlank { "My Squad" } }
+                    )
+                )
+            },
+            onSaveMatch = { lobbyId, matchId, mapName, rank, kills, notes, uri, removeShot ->
+                showMatchSheet = false
+                matchSheetEditTarget = null
+                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                scope.launch {
+                    val saved = repository.addOrUpdateMatch(
+                        lobbyId = lobbyId,
+                        matchId = matchId,
+                        mapName = mapName,
+                        rank = rank,
+                        kills = kills,
+                        notes = notes,
+                        screenshotUri = uri,
+                        removeScreenshot = removeShot
+                    )
+                    if (saved != null) {
+                        showToast("Saved M${saved.matchNumber} (${saved.mapName}) • ${saved.totalPoints} pts")
+                        LiveSessionCoordinator.refreshActiveControls(context)
+                    }
+                }
+            },
+            onDismiss = {
+                showMatchSheet = false
+                matchSheetEditTarget = null
+            }
+        )
+    }
+
+    if (showSearchSheet) {
+        GlobalSearchSheet(
+            lobbies = lobbies,
+            onOpenLobby = { openedLobbyId = it },
+            onDismiss = { showSearchSheet = false }
+        )
+    }
+
+    pdfRequest?.let { req ->
+        PdfExportStudioSheet(
+            initialScope = req.scope,
+            targetLobbies = req.lobbies,
+            scopeLabel = req.label,
+            settings = settings,
+            onGeneratePdf = { cfg ->
+                pdfRequest = null
+                scope.launch {
+                    showToast("Generating PDF report...")
+                    val file = PdfReportGenerator.generatePdf(context, cfg, req.lobbies, settings, req.label)
+                    ResultCardGenerator.shareFile(context, file, "application/pdf", "Share ScrimVault FF PDF")
+                }
+            },
+            onDismiss = { pdfRequest = null }
+        )
+    }
+}

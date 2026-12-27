@@ -1,0 +1,525 @@
+package com.example.data
+
+import android.content.Context
+import android.net.Uri
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import java.io.File
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+import java.util.UUID
+
+private val Context.scrimPrefsDataStore by preferencesDataStore(name = "scrimvault_prefs")
+
+class ScrimRepository(
+    private val context: Context,
+    private val database: ScrimVaultDatabase,
+    val storageManager: VaultStorageManager
+) {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val settingsKey = stringPreferencesKey("app_settings_json")
+
+    private val _lobbies = MutableStateFlow<List<ScrimLobby>>(emptyList())
+    val lobbies: StateFlow<List<ScrimLobby>> = _lobbies.asStateFlow()
+
+    private val _settings = MutableStateFlow(AppSettings())
+    val settings: StateFlow<AppSettings> = _settings.asStateFlow()
+
+    private val _storageHealth = MutableStateFlow(StorageHealth())
+    val storageHealth: StateFlow<StorageHealth> = _storageHealth.asStateFlow()
+
+    private val _liveSession = MutableStateFlow(LiveSessionState())
+    val liveSession: StateFlow<LiveSessionState> = _liveSession.asStateFlow()
+
+    private val _undoEvents = MutableSharedFlow<UndoEvent>(extraBufferCapacity = 4)
+    val undoEvents: SharedFlow<UndoEvent> = _undoEvents.asSharedFlow()
+
+    private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 8)
+    val messages: SharedFlow<String> = _messages.asSharedFlow()
+
+    private val _initialized = MutableStateFlow(false)
+    val initialized: StateFlow<Boolean> = _initialized.asStateFlow()
+
+    init {
+        scope.launch {
+            loadInitialState()
+        }
+    }
+
+    private suspend fun loadInitialState() {
+        val prefs = context.scrimPrefsDataStore.data.first()
+        val loadedSettings = prefs[settingsKey]?.let { storageManager.settingsFromJson(it) } ?: AppSettings()
+        _settings.value = loadedSettings
+
+        val cachedEntities = database.lobbyCacheDao().getAll()
+        val loadedLobbies = cachedEntities.mapNotNull { storageManager.lobbyFromJson(it.jsonPayload) }
+            .sortedWith(compareByDescending<ScrimLobby> { it.dateIso }.thenByDescending { it.createdAt })
+        _lobbies.value = loadedLobbies
+        _storageHealth.value = storageManager.computeStorageHealth(loadedSettings)
+        _initialized.value = true
+    }
+
+    suspend fun updateSettings(transform: (AppSettings) -> AppSettings) {
+        val updated = transform(_settings.value)
+        _settings.value = updated
+        context.scrimPrefsDataStore.edit { prefs ->
+            prefs[settingsKey] = storageManager.settingsToJson(updated)
+        }
+        val savedAt = storageManager.syncMasterIndexAndSettings(_lobbies.value, updated)
+        val stamped = updated.copy(lastAutoSaveMillis = savedAt)
+        _settings.value = stamped
+        context.scrimPrefsDataStore.edit { prefs ->
+            prefs[settingsKey] = storageManager.settingsToJson(stamped)
+        }
+        _storageHealth.value = storageManager.computeStorageHealth(stamped)
+        syncLiveSessionFromLobby()
+    }
+
+    suspend fun completeOnboarding(defaultTeamName: String, logoUri: Uri?) {
+        val cleanName = defaultTeamName.trim()
+        val logoPath = logoUri?.let { storageManager.saveTeamLogo(it, _settings.value.storageTreeUri) }
+        updateSettings { cur ->
+            val recents = if (cleanName.isNotBlank()) {
+                (listOf(cleanName) + cur.recentTeamNames).distinct().take(10)
+            } else cur.recentTeamNames
+            cur.copy(
+                onboardingCompleted = true,
+                defaultTeamName = cleanName,
+                teamLogoPath = logoPath ?: cur.teamLogoPath,
+                recentTeamNames = recents
+            )
+        }
+    }
+
+    suspend fun updateTeamLogo(uri: Uri?) {
+        val path = uri?.let { storageManager.saveTeamLogo(it, _settings.value.storageTreeUri) }
+        updateSettings { it.copy(teamLogoPath = path) }
+    }
+
+    suspend fun connectSafFolder(treeUri: Uri) {
+        val label = treeUri.lastPathSegment?.substringAfter(":")?.ifBlank { "Custom Folder" } ?: "ScrimVault_FF"
+        updateSettings {
+            it.copy(
+                storageTreeUri = treeUri.toString(),
+                storageDisplayPath = "Internal Storage/$label"
+            )
+        }
+        forceSaveAll()
+        _messages.tryEmit("Connected storage folder: $label")
+    }
+
+    suspend fun addRecentTeamName(name: String) {
+        val clean = name.trim()
+        if (clean.isBlank()) return
+        updateSettings { cur ->
+            cur.copy(recentTeamNames = (listOf(clean) + cur.recentTeamNames).distinct().take(10))
+        }
+    }
+
+    suspend fun addCustomMap(name: String) {
+        val clean = name.trim()
+        if (clean.isBlank()) return
+        updateSettings { cur ->
+            if (cur.allMaps.any { it.equals(clean, ignoreCase = true) }) cur
+            else cur.copy(customMaps = (cur.customMaps + clean).distinct())
+        }
+    }
+
+    suspend fun removeCustomMap(name: String) {
+        updateSettings { cur -> cur.copy(customMaps = cur.customMaps.filterNot { it == name }) }
+    }
+
+    suspend fun createOrUpdateLobby(lobby: ScrimLobby): ScrimLobby {
+        val normalizedTeam = lobby.teamName.trim().ifBlank { _settings.value.defaultTeamName.ifBlank { "My Squad" } }
+        val normalized = lobby.copy(
+            lobbyName = lobby.lobbyName.trim().ifBlank { "Scrim Lobby ${lobby.timeLabel}" },
+            teamName = normalizedTeam,
+            updatedAt = System.currentTimeMillis()
+        )
+        val existing = _lobbies.value.firstOrNull { it.id == normalized.id }
+        val nextList = if (existing != null) {
+            _lobbies.value.map { if (it.id == normalized.id) normalized else it }
+        } else {
+            listOf(normalized) + _lobbies.value
+        }.sortedWith(compareByDescending<ScrimLobby> { it.dateIso }.thenByDescending { it.createdAt })
+
+        _lobbies.value = nextList
+        database.lobbyCacheDao().upsert(
+            LobbyCacheEntity(normalized.id, normalized.dateIso, normalized.updatedAt, storageManager.toJson(normalized))
+        )
+        val savedAt = storageManager.persistLobby(normalized, _settings.value)
+        storageManager.syncMasterIndexAndSettings(nextList, _settings.value.copy(lastAutoSaveMillis = savedAt))
+
+        if (normalizedTeam.isNotBlank() && normalizedTeam !in _settings.value.recentTeamNames) {
+            val recents = (listOf(normalizedTeam) + _settings.value.recentTeamNames).distinct().take(10)
+            _settings.update { it.copy(recentTeamNames = recents, lastAutoSaveMillis = savedAt) }
+            context.scrimPrefsDataStore.edit { it[settingsKey] = storageManager.settingsToJson(_settings.value) }
+        } else {
+            _settings.update { it.copy(lastAutoSaveMillis = savedAt) }
+        }
+        _storageHealth.value = storageManager.computeStorageHealth(_settings.value)
+        syncLiveSessionFromLobby()
+        return normalized
+    }
+
+    suspend fun moveLobbyToDate(lobbyId: String, newDateIso: String) {
+        val oldLobby = _lobbies.value.firstOrNull { it.id == lobbyId } ?: return
+        if (oldLobby.dateIso == newDateIso) return
+        storageManager.deleteLobbyFolder(oldLobby)
+        createOrUpdateLobby(oldLobby.copy(dateIso = newDateIso))
+        _messages.tryEmit("Moved \"${oldLobby.lobbyName}\" to ${ScoringAndAnalytics.formatShortDate(newDateIso)}")
+    }
+
+    suspend fun deleteLobby(lobbyId: String) {
+        val target = _lobbies.value.firstOrNull { it.id == lobbyId } ?: return
+        val nextList = _lobbies.value.filterNot { it.id == lobbyId }
+        _lobbies.value = nextList
+        database.lobbyCacheDao().deleteById(lobbyId)
+        storageManager.deleteLobbyFolder(target)
+        storageManager.syncMasterIndexAndSettings(nextList, _settings.value)
+        if (_liveSession.value.activeLobbyId == lobbyId) {
+            stopLiveSession()
+        }
+        _storageHealth.value = storageManager.computeStorageHealth(_settings.value)
+        _undoEvents.tryEmit(
+            UndoEvent(message = "Deleted \"${target.lobbyName}\"") {
+                createOrUpdateLobby(target)
+            }
+        )
+    }
+
+    suspend fun addOrUpdateMatch(
+        lobbyId: String,
+        matchId: String? = null,
+        mapName: String,
+        rank: Int,
+        kills: Int,
+        notes: String,
+        screenshotUri: Uri? = null,
+        removeScreenshot: Boolean = false,
+        customTotalOverride: Int? = null
+    ): ScrimMatch? {
+        val lobby = _lobbies.value.firstOrNull { it.id == lobbyId } ?: return null
+        val scoring = _settings.value.scoring
+        val safeRank = rank.coerceIn(1, 12)
+        val safeKills = kills.coerceAtLeast(0)
+        val placePts = scoring.placementPointsForRank(safeRank)
+        val killPts = scoring.killPointsForKills(safeKills)
+        val totalPts = customTotalOverride ?: (placePts + killPts)
+
+        val existing = matchId?.let { id -> lobby.matches.firstOrNull { it.id == id } }
+        val matchNum = existing?.matchNumber ?: ((lobby.matches.maxOfOrNull { it.matchNumber } ?: 0) + 1)
+
+        var fileName = if (removeScreenshot) null else existing?.screenshotFileName
+        var localPath = if (removeScreenshot) null else existing?.screenshotLocalPath
+        if (screenshotUri != null) {
+            storageManager.compressAndSaveScreenshot(
+                sourceUri = screenshotUri,
+                lobby = lobby,
+                matchNumber = matchNum,
+                storageTreeUri = _settings.value.storageTreeUri
+            )?.let { (fName, path) ->
+                fileName = fName
+                localPath = path
+            }
+        }
+
+        val updatedMatch = ScrimMatch(
+            id = existing?.id ?: UUID.randomUUID().toString(),
+            lobbyId = lobby.id,
+            matchNumber = matchNum,
+            mapName = mapName.ifBlank { "Bermuda" },
+            rank = safeRank,
+            kills = safeKills,
+            placementPoints = placePts,
+            killPoints = killPts,
+            totalPoints = totalPts,
+            notes = notes.trim(),
+            screenshotFileName = fileName,
+            screenshotLocalPath = localPath,
+            timestamp = existing?.timestamp ?: System.currentTimeMillis()
+        )
+
+        val nextMatches = if (existing != null) {
+            lobby.matches.map { if (it.id == existing.id) updatedMatch else it }
+        } else {
+            lobby.matches + updatedMatch
+        }.sortedBy { it.matchNumber }
+
+        createOrUpdateLobby(lobby.copy(matches = nextMatches))
+        return updatedMatch
+    }
+
+    suspend fun deleteMatch(lobbyId: String, matchId: String) {
+        val lobby = _lobbies.value.firstOrNull { it.id == lobbyId } ?: return
+        val target = lobby.matches.firstOrNull { it.id == matchId } ?: return
+        val remaining = lobby.matches.filterNot { it.id == matchId }
+            .sortedBy { it.matchNumber }
+            .mapIndexed { idx, m -> m.copy(matchNumber = idx + 1) }
+        createOrUpdateLobby(lobby.copy(matches = remaining))
+        _undoEvents.tryEmit(
+            UndoEvent(message = "Deleted Match ${target.matchNumber} (${target.mapName})") {
+                val latest = _lobbies.value.firstOrNull { it.id == lobbyId } ?: return@UndoEvent
+                val restored = (latest.matches + target)
+                    .sortedBy { it.timestamp }
+                    .mapIndexed { idx, m -> m.copy(matchNumber = idx + 1) }
+                createOrUpdateLobby(latest.copy(matches = restored))
+            }
+        )
+    }
+
+    suspend fun reorderMatch(lobbyId: String, matchId: String, moveUp: Boolean) {
+        val lobby = _lobbies.value.firstOrNull { it.id == lobbyId } ?: return
+        val list = lobby.matches.sortedBy { it.matchNumber }.toMutableList()
+        val index = list.indexOfFirst { it.id == matchId }
+        if (index == -1) return
+        val targetIndex = if (moveUp) index - 1 else index + 1
+        if (targetIndex !in list.indices) return
+        val item = list.removeAt(index)
+        list.add(targetIndex, item)
+        val renumbered = list.mapIndexed { idx, m -> m.copy(matchNumber = idx + 1) }
+        createOrUpdateLobby(lobby.copy(matches = renumbered))
+    }
+
+    suspend fun transformMatchScreenshot(
+        lobbyId: String,
+        matchId: String,
+        rotateDegrees: Float = 0f,
+        crop16x9: Boolean = false
+    ) {
+        val lobby = _lobbies.value.firstOrNull { it.id == lobbyId } ?: return
+        val match = lobby.matches.firstOrNull { it.id == matchId } ?: return
+        val path = match.screenshotLocalPath ?: return
+        val fName = match.screenshotFileName ?: return
+        storageManager.rotateOrCropLocalScreenshot(
+            localPath = path,
+            lobby = lobby,
+            fileName = fName,
+            rotateDegrees = rotateDegrees,
+            cropCenter16x9 = crop16x9,
+            storageTreeUri = _settings.value.storageTreeUri
+        )
+        // Bump updatedAt to refresh UI image caches
+        createOrUpdateLobby(lobby.copy(updatedAt = System.currentTimeMillis()))
+        _messages.tryEmit("Updated screenshot for Match ${match.matchNumber}")
+    }
+
+    suspend fun recalculateAllHistoricalRecords() {
+        val recalculated = ScoringAndAnalytics.recalculateAll(_lobbies.value, _settings.value.scoring)
+        _lobbies.value = recalculated
+        database.lobbyCacheDao().upsertAll(
+            recalculated.map { LobbyCacheEntity(it.id, it.dateIso, it.updatedAt, storageManager.toJson(it)) }
+        )
+        recalculated.forEach { storageManager.persistLobby(it, _settings.value) }
+        val savedAt = storageManager.syncMasterIndexAndSettings(recalculated, _settings.value)
+        _settings.update { it.copy(lastAutoSaveMillis = savedAt) }
+        _storageHealth.value = storageManager.computeStorageHealth(_settings.value)
+        syncLiveSessionFromLobby()
+        _messages.tryEmit("Recalculated ${recalculated.sumOf { it.matches.size }} matches using current scoring table")
+    }
+
+    suspend fun forceSaveAll() {
+        _lobbies.value.forEach { storageManager.persistLobby(it, _settings.value) }
+        val savedAt = storageManager.syncMasterIndexAndSettings(_lobbies.value, _settings.value)
+        _settings.update { it.copy(lastAutoSaveMillis = savedAt) }
+        context.scrimPrefsDataStore.edit { it[settingsKey] = storageManager.settingsToJson(_settings.value) }
+        _storageHealth.value = storageManager.computeStorageHealth(_settings.value)
+        _messages.tryEmit("Saved ${_lobbies.value.size} lobbies to Internal Storage")
+    }
+
+    suspend fun restoreFromDeviceStorage(): RestoreSummary {
+        val (payload, summary) = storageManager.restoreFromDeviceStorage(_settings.value.storageTreeUri)
+        if (payload != null) {
+            applyImportedPayload(payload, overwrite = false)
+        }
+        return summary
+    }
+
+    suspend fun applyImportedPayload(payload: BackupPayload, overwrite: Boolean): Int {
+        val nextLobbies = if (overwrite) {
+            payload.lobbies
+        } else {
+            val map = _lobbies.value.associateBy { it.id }.toMutableMap()
+            payload.lobbies.forEach { incoming ->
+                if (!map.containsKey(incoming.id)) {
+                    map[incoming.id] = incoming
+                }
+            }
+            map.values.toList()
+        }.sortedWith(compareByDescending<ScrimLobby> { it.dateIso }.thenByDescending { it.createdAt })
+
+        val addedCount = if (overwrite) nextLobbies.size else (nextLobbies.size - _lobbies.value.size).coerceAtLeast(0)
+        _lobbies.value = nextLobbies
+        database.lobbyCacheDao().clearAll()
+        database.lobbyCacheDao().upsertAll(
+            nextLobbies.map { LobbyCacheEntity(it.id, it.dateIso, it.updatedAt, storageManager.toJson(it)) }
+        )
+        if (overwrite && payload.settings.defaultTeamName.isNotBlank()) {
+            _settings.value = payload.settings.copy(onboardingCompleted = true)
+            context.scrimPrefsDataStore.edit { it[settingsKey] = storageManager.settingsToJson(_settings.value) }
+        }
+        nextLobbies.forEach { storageManager.persistLobby(it, _settings.value) }
+        storageManager.syncMasterIndexAndSettings(nextLobbies, _settings.value)
+        _storageHealth.value = storageManager.computeStorageHealth(_settings.value)
+        syncLiveSessionFromLobby()
+        return addedCount
+    }
+
+    suspend fun exportBackupJsonFile(): File = storageManager.exportBackupJson(_lobbies.value, _settings.value)
+
+    suspend fun exportBackupZipFile(): File = storageManager.exportBackupZip(_lobbies.value, _settings.value)
+
+    suspend fun exportCsvFile(lobbies: List<ScrimLobby>, label: String): File =
+        storageManager.exportCsv(lobbies, label, _settings.value)
+
+    // ==================== LIVE SESSION (NOTIFICATION + DYNAMIC ISLAND) ====================
+
+    fun startLiveSession(lobbyId: String, enableNotification: Boolean = true, enableIsland: Boolean = true) {
+        val lobby = _lobbies.value.firstOrNull { it.id == lobbyId } ?: return
+        val last = lobby.lastMatch
+        _liveSession.value = LiveSessionState(
+            activeLobbyId = lobby.id,
+            activeLobbyName = lobby.lobbyName,
+            activeTeamName = lobby.teamName,
+            activeTimeLabel = lobby.timeLabel,
+            activeDateIso = lobby.dateIso,
+            matchCount = lobby.matches.size,
+            totalPoints = lobby.totalPoints,
+            totalKillPoints = lobby.totalKillPoints,
+            totalPlacementPoints = lobby.totalPlacementPoints,
+            totalKills = lobby.totalKills,
+            booyahCount = lobby.booyahCount,
+            lastRank = last?.rank,
+            draftRank = 1,
+            draftKills = 0,
+            draftMap = last?.mapName ?: "Bermuda",
+            notificationActive = enableNotification,
+            islandActive = enableIsland,
+            islandHiddenUntilMillis = 0L,
+            lastFeedback = "Live session started"
+        )
+    }
+
+    fun startOrSwitchNextLobby() {
+        val list = _lobbies.value
+        if (list.isEmpty()) return
+        val curId = _liveSession.value.activeLobbyId
+        val idx = list.indexOfFirst { it.id == curId }
+        val next = list[(idx + 1) % list.size]
+        startLiveSession(next.id, _liveSession.value.notificationActive, _liveSession.value.islandActive)
+    }
+
+    fun updateDraftKills(delta: Int) {
+        _liveSession.update { it.copy(draftKills = (it.draftKills + delta).coerceIn(0, 48), draftCustomTotalOverride = null) }
+    }
+
+    fun setDraftKills(kills: Int) {
+        _liveSession.update { it.copy(draftKills = kills.coerceIn(0, 48), draftCustomTotalOverride = null) }
+    }
+
+    fun updateDraftRank(delta: Int) {
+        _liveSession.update { it.copy(draftRank = (it.draftRank + delta).coerceIn(1, 12), draftCustomTotalOverride = null) }
+    }
+
+    fun setDraftRank(rank: Int) {
+        _liveSession.update { it.copy(draftRank = rank.coerceIn(1, 12), draftCustomTotalOverride = null) }
+    }
+
+    fun setDraftCustomTotal(total: Int?) {
+        _liveSession.update { it.copy(draftCustomTotalOverride = total?.coerceAtLeast(0)) }
+    }
+
+    fun cycleDraftMap() {
+        val maps = _settings.value.allMaps
+        if (maps.isEmpty()) return
+        _liveSession.update { cur ->
+            val nextIdx = (maps.indexOf(cur.draftMap) + 1) % maps.size
+            cur.copy(draftMap = maps[nextIdx])
+        }
+    }
+
+    fun temporarilyHideIsland(seconds: Int = 60) {
+        _liveSession.update { it.copy(islandHiddenUntilMillis = System.currentTimeMillis() + seconds * 1000L) }
+    }
+
+    fun setNotificationActiveFlag(active: Boolean) {
+        _liveSession.update { it.copy(notificationActive = active) }
+    }
+
+    fun setIslandActiveFlag(active: Boolean) {
+        _liveSession.update { it.copy(islandActive = active) }
+    }
+
+    suspend fun saveDraftMatchFromLiveControl(): ScrimMatch? {
+        val live = _liveSession.value
+        val lobbyId = live.activeLobbyId ?: return null
+        val saved = addOrUpdateMatch(
+            lobbyId = lobbyId,
+            mapName = live.draftMap,
+            rank = live.draftRank,
+            kills = live.draftKills,
+            notes = "Logged via Live Control",
+            customTotalOverride = live.draftCustomTotalOverride
+        )
+        if (saved != null) {
+            val lobby = _lobbies.value.firstOrNull { it.id == lobbyId }
+            _liveSession.update { cur ->
+                cur.copy(
+                    matchCount = lobby?.matches?.size ?: (cur.matchCount + 1),
+                    totalPoints = lobby?.totalPoints ?: cur.totalPoints,
+                    totalKillPoints = lobby?.totalKillPoints ?: cur.totalKillPoints,
+                    totalPlacementPoints = lobby?.totalPlacementPoints ?: cur.totalPlacementPoints,
+                    totalKills = lobby?.totalKills ?: cur.totalKills,
+                    booyahCount = lobby?.booyahCount ?: cur.booyahCount,
+                    lastRank = saved.rank,
+                    draftKills = 0,
+                    draftRank = 1,
+                    draftCustomTotalOverride = null,
+                    lastFeedback = "Saved M${saved.matchNumber} (+${saved.totalPoints} pts)"
+                )
+            }
+        }
+        return saved
+    }
+
+    fun stopLiveSession() {
+        _liveSession.value = LiveSessionState()
+    }
+
+    fun ensureTodayLobbyExists(): String {
+        val today = LocalDate.now().format(DateTimeFormatter.ISO_LOCAL_DATE)
+        return _lobbies.value.firstOrNull { it.dateIso == today }?.id ?: ""
+    }
+
+    private fun syncLiveSessionFromLobby() {
+        val cur = _liveSession.value
+        val lobbyId = cur.activeLobbyId ?: return
+        val lobby = _lobbies.value.firstOrNull { it.id == lobbyId } ?: return
+        _liveSession.value = cur.copy(
+            activeLobbyName = lobby.lobbyName,
+            activeTeamName = lobby.teamName,
+            activeTimeLabel = lobby.timeLabel,
+            activeDateIso = lobby.dateIso,
+            matchCount = lobby.matches.size,
+            totalPoints = lobby.totalPoints,
+            totalKillPoints = lobby.totalKillPoints,
+            totalPlacementPoints = lobby.totalPlacementPoints,
+            totalKills = lobby.totalKills,
+            booyahCount = lobby.booyahCount,
+            lastRank = lobby.lastMatch?.rank
+        )
+    }
+}
