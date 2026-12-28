@@ -154,9 +154,15 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          if [ ! -f app/google-services.json ]; then
+            echo "::warning::app/google-services.json is missing from the repo. The APK will compile, but Google Sign-In/Cloud Sync needs app/google-services.json committed."
+          else
+            echo "Found app/google-services.json"
+          fi
           ./gradlew :app:assembleDebug \
             --stacktrace \
             --no-daemon \
+            --no-configuration-cache \
             -Dorg.gradle.jvmargs="-Xmx3g -Dfile.encoding=UTF-8"
 
       - name: Verify APK output & write summary

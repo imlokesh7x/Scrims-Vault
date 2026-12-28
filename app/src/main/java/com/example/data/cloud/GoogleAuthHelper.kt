@@ -32,7 +32,6 @@ import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
 import androidx.credentials.exceptions.NoCredentialException
-import com.example.R
 import com.example.ui.components.AccountCloudIcons
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
@@ -57,8 +56,13 @@ object GoogleAuthHelper {
     private const val TAG = "GoogleAuthHelper"
 
     private fun readWebClientId(context: Context): String {
-        val raw = runCatching { context.getString(R.string.default_web_client_id) }.getOrNull().orEmpty()
-        return raw.trim()
+        val resId = context.resources.getIdentifier(
+            "default_web_client_id",
+            "string",
+            context.packageName
+        )
+        if (resId == 0) return ""
+        return runCatching { context.getString(resId) }.getOrNull().orEmpty().trim()
     }
 
     /**
