@@ -104,38 +104,37 @@ fun FfScrimLogLogo(
     showGlowRing: Boolean = false,
     modifier: Modifier = Modifier
 ) {
-    val cyan = Color(0xFF22D3EE)
-    val teal = Color(0xFF14B8A6)
+    val flame = Color(0xFFE85A34)
+    val gold = Color(0xFFF5B742)
     Box(
         modifier = modifier
             .size(size)
             .clip(RoundedCornerShape(cornerRadius))
-            .background(Color(0xFF0B1114))
+            .background(Color(0xFFF2E5D2))
             .then(
                 if (showGlowRing) Modifier.border(
                     width = 1.6.dp,
-                    brush = Brush.linearGradient(listOf(cyan, teal, cyan)),
+                    brush = Brush.linearGradient(listOf(flame, gold, flame)),
                     shape = RoundedCornerShape(cornerRadius)
                 ) else Modifier.border(
                     width = 0.9.dp,
-                    color = teal.copy(alpha = 0.45f),
+                    color = flame.copy(alpha = 0.30f),
                     shape = RoundedCornerShape(cornerRadius)
                 )
-            )
-            .padding((size * 0.08f).coerceAtLeast(2.dp)),
+            ),
         contentAlignment = Alignment.Center
     ) {
         Image(
             painter = painterResource(R.drawable.ff_scrimlog_logo),
             contentDescription = "FF ScrimLog logo",
-            contentScale = ContentScale.Fit,
+            contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize()
         )
     }
 }
 
 /**
- * Custom orbiting cyan/teal loader built around the FF ScrimLog brand emblem.
+ * Custom orbiting flame loader built around the FF ScrimLog brand emblem.
  */
 @Composable
 fun FfScrimLogLoader(
@@ -161,7 +160,7 @@ fun FfScrimLogLoader(
             val inset = stroke / 2f
             val arcSize = Size(this.size.width - stroke, this.size.height - stroke)
             drawArc(
-                color = Color(0xFF14B8A6).copy(alpha = 0.18f),
+                color = Color(0xFFE85A34).copy(alpha = 0.16f),
                 startAngle = 0f,
                 sweepAngle = 360f,
                 useCenter = false,
@@ -171,7 +170,7 @@ fun FfScrimLogLoader(
             )
             drawArc(
                 brush = Brush.sweepGradient(
-                    listOf(Color.Transparent, Color(0xFF14B8A6), Color(0xFF22D3EE), Color.Transparent)
+                    listOf(Color.Transparent, Color(0xFFE85A34), Color(0xFFF5B742), Color.Transparent)
                 ),
                 startAngle = angle,
                 sweepAngle = 220f,
@@ -223,9 +222,9 @@ fun WelcomeSplashOverlay(
                 .background(
                     Brush.verticalGradient(
                         listOf(
-                            Color(0xFF0A1014),
-                            Color(0xFF0E1B1E),
-                            Color(0xFF080C0E)
+                            Color(0xFFFBF8F2),
+                            Color(0xFFF5EBD9),
+                            Color(0xFFFAF6EE)
                         )
                     )
                 )
@@ -253,18 +252,18 @@ fun WelcomeSplashOverlay(
                             fontWeight = FontWeight.ExtraBold,
                             letterSpacing = (-0.5).sp
                         ),
-                        color = Color.White
+                        color = Color(0xFF1A222D)
                     )
                     Text(
-                        text = if (teamName.isNotBlank()) "Welcome back, $teamName" else "Your competitive Free Fire scrim HQ",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = Color(0xFF22D3EE),
+                        text = if (teamName.isNotBlank()) "Welcome back, $teamName" else "Daily Free Fire Scrims & Analytics",
+                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                        color = Color(0xFFD84E28),
                         textAlign = TextAlign.Center
                     )
                     Text(
                         text = "3 PM • 6 PM • 9 PM  |  Offline Vault Ready",
                         style = MaterialTheme.typography.labelSmall,
-                        color = Color.White.copy(alpha = 0.56f),
+                        color = Color(0xFF5D534A),
                         letterSpacing = 0.4.sp
                     )
                 }
@@ -272,7 +271,7 @@ fun WelcomeSplashOverlay(
             Text(
                 text = "Tap anywhere to continue",
                 style = MaterialTheme.typography.labelSmall,
-                color = Color.White.copy(alpha = 0.42f),
+                color = Color(0xFF7B6F63),
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .padding(bottom = 42.dp)

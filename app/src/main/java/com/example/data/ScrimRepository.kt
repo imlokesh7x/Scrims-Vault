@@ -201,6 +201,39 @@ class ScrimRepository(
         )
     }
 
+    suspend fun deleteLobbiesByIds(ids: Set<String>, label: String): Int {
+        if (ids.isEmpty()) return 0
+        val targets = _lobbies.value.filter { it.id in ids }
+        if (targets.isEmpty()) return 0
+        val nextList = _lobbies.value.filterNot { it.id in ids }
+        _lobbies.value = nextList
+        targets.forEach { target ->
+            database.lobbyCacheDao().deleteById(target.id)
+            storageManager.deleteLobbyFolder(target)
+        }
+        storageManager.syncMasterIndexAndSettings(nextList, _settings.value)
+        if (_liveSession.value.activeLobbyId in ids) {
+            stopLiveSession()
+        }
+        _storageHealth.value = storageManager.computeStorageHealth(_settings.value)
+        _undoEvents.tryEmit(
+            UndoEvent(message = "Removed ${targets.size} $label") {
+                val restored = (targets + _lobbies.value)
+                    .distinctBy { it.id }
+                    .sortedWith(compareByDescending<ScrimLobby> { it.dateIso }.thenByDescending { it.createdAt })
+                _lobbies.value = restored
+                database.lobbyCacheDao().upsertAll(
+                    targets.map { LobbyCacheEntity(it.id, it.dateIso, it.updatedAt, storageManager.toJson(it)) }
+                )
+                targets.forEach { storageManager.persistLobby(it, _settings.value) }
+                storageManager.syncMasterIndexAndSettings(restored, _settings.value)
+                _storageHealth.value = storageManager.computeStorageHealth(_settings.value)
+                syncLiveSessionFromLobby()
+            }
+        )
+        return targets.size
+    }
+
     suspend fun addOrUpdateMatch(
         lobbyId: String,
         matchId: String? = null,
@@ -261,6 +294,48 @@ class ScrimRepository(
 
         createOrUpdateLobby(lobby.copy(matches = nextMatches))
         return updatedMatch
+    }
+
+    suspend fun batchSaveScannedMatches(
+        lobbyId: String,
+        entries: List<com.example.ui.sheets.BatchDraftMatch>
+    ): Int {
+        val lobby = _lobbies.value.firstOrNull { it.id == lobbyId } ?: return 0
+        if (entries.isEmpty()) return 0
+        val scoring = _settings.value.scoring
+        val nextBaseNumber = (lobby.matches.maxOfOrNull { it.matchNumber } ?: 0) + 1
+        val createdMatches = entries.mapIndexed { idx, draft ->
+            val matchNum = nextBaseNumber + idx
+            val safeRank = draft.rank.coerceIn(1, 12)
+            val safeKills = draft.kills.coerceAtLeast(0)
+            val placePts = scoring.placementPointsForRank(safeRank)
+            val killPts = scoring.killPointsForKills(safeKills)
+            val savedShot = storageManager.compressAndSaveScreenshot(
+                sourceUri = draft.imageUri,
+                lobby = lobby,
+                matchNumber = matchNum,
+                storageTreeUri = _settings.value.storageTreeUri
+            )
+            ScrimMatch(
+                id = UUID.randomUUID().toString(),
+                lobbyId = lobby.id,
+                matchNumber = matchNum,
+                mapName = draft.mapName.ifBlank { "Bermuda" },
+                rank = safeRank,
+                kills = safeKills,
+                placementPoints = placePts,
+                killPoints = killPts,
+                totalPoints = placePts + killPts,
+                notes = "Batch scanned offline",
+                screenshotFileName = savedShot?.first,
+                screenshotLocalPath = savedShot?.second,
+                timestamp = System.currentTimeMillis() + idx
+            )
+        }
+        val combined = (lobby.matches + createdMatches).sortedBy { it.matchNumber }
+        createOrUpdateLobby(lobby.copy(matches = combined))
+        _messages.tryEmit("Saved ${createdMatches.size} scanned matches to ${lobby.lobbyName}")
+        return createdMatches.size
     }
 
     suspend fun deleteMatch(lobbyId: String, matchId: String) {

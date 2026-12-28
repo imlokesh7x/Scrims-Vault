@@ -14,6 +14,7 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.example.data.AccentPreset
@@ -118,12 +119,12 @@ private fun buildLightScheme(accent: AccentPreset, warmSand: Boolean): ColorSche
     return lightColorScheme(
         primary = primary,
         onPrimary = Color.White,
-        primaryContainer = primary.copy(alpha = 0.14f),
-        onPrimaryContainer = primary.copy(alpha = 0.96f),
+        primaryContainer = lerp(lowest, primary, if (warmSand) 0.18f else 0.14f),
+        onPrimaryContainer = lerp(Color(0xFF1D1B19), primary, 0.72f),
         secondary = secondary,
         onSecondary = Color.White,
-        secondaryContainer = secondary.copy(alpha = 0.14f),
-        onSecondaryContainer = secondary.copy(alpha = 0.96f),
+        secondaryContainer = lerp(lowest, secondary, if (warmSand) 0.18f else 0.14f),
+        onSecondaryContainer = lerp(Color(0xFF1D1B19), secondary, 0.72f),
         tertiary = FfGoldTertiary,
         onTertiary = Color.White,
         tertiaryContainer = FfGoldContainer,
@@ -190,7 +191,7 @@ private fun buildDarkScheme(accent: AccentPreset, amoled: Boolean): ColorScheme 
 
 @Composable
 fun ScrimVaultTheme(
-    themeMode: ThemeMode = ThemeMode.SYSTEM,
+    themeMode: ThemeMode = ThemeMode.LIGHT,
     accentPreset: AccentPreset = AccentPreset.DYNAMIC_MONET,
     content: @Composable () -> Unit
 ) {

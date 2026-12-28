@@ -75,6 +75,7 @@ import com.example.export.ResultCardGenerator
 import com.example.live.LiveSessionCoordinator
 import com.example.ui.components.ExitGoodbyeDialog
 import com.example.ui.components.FfScrimLogLoader
+import com.example.ui.components.TutorialOverlayDialog
 import com.example.ui.components.WelcomeSplashOverlay
 import com.example.ui.components.motionBlur
 import com.example.ui.theme.resolveLobbyAccentKey
@@ -84,11 +85,13 @@ import com.example.ui.screens.LobbyDetailScreen
 import com.example.ui.screens.OnboardingScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.VaultFoldersScreen
+import com.example.ui.sheets.BatchScreenshotImportSheet
 import com.example.ui.sheets.GlobalSearchSheet
 import com.example.ui.sheets.LobbyEditorSheet
 import com.example.ui.sheets.PdfExportStudioSheet
 import com.example.ui.sheets.QuickAddEditMatchSheet
 import com.example.ui.sheets.QuickLogChooserSheet
+import com.example.ui.sheets.SmartDeleteSheet
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 
@@ -143,6 +146,9 @@ fun ScrimVaultMainScreen(
     var matchSheetInitialMap by remember { mutableStateOf<String?>(null) }
     var matchSheetEditTarget by remember { mutableStateOf<ScrimMatch?>(null) }
     var pdfRequest by remember { mutableStateOf<PdfStudioRequest?>(null) }
+    var showBatchScanLobbyId by remember { mutableStateOf<String?>(null) }
+    var showSmartDeleteSheet by remember { mutableStateOf(false) }
+    var showTutorialReplay by remember { mutableStateOf(false) }
 
     val notifPermLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -205,7 +211,8 @@ fun ScrimVaultMainScreen(
         return
     }
 
-    val anyOverlayOpen = showSplash || showExitDialog || showCreateLobbySheet || showQuickLogChooser || showMatchSheet || showSearchSheet || pdfRequest != null
+    val showTutorialDialog = (settings.onboardingCompleted && !settings.tutorialSeen) || showTutorialReplay
+    val anyOverlayOpen = showSplash || showExitDialog || showCreateLobbySheet || showQuickLogChooser || showMatchSheet || showSearchSheet || pdfRequest != null || showBatchScanLobbyId != null || showSmartDeleteSheet || showTutorialDialog
     val bgBlurPx by animateFloatAsState(
         targetValue = if (anyOverlayOpen) 16f else 0f,
         animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
@@ -307,6 +314,9 @@ fun ScrimVaultMainScreen(
                         showToast("Live Tracker started for ${detailLobby.lobbyName}")
                     }
                 },
+                onOpenBatchScan = {
+                    showBatchScanLobbyId = detailLobby.id
+                },
                 onAddMatchWithMap = { presetMap ->
                     matchSheetLobbyId = detailLobby.id
                     matchSheetInitialMap = presetMap
@@ -386,6 +396,8 @@ fun ScrimVaultMainScreen(
                                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                         showQuickLogChooser = true
                                     },
+                                    containerColor = MaterialTheme.colorScheme.primary,
+                                    contentColor = MaterialTheme.colorScheme.onPrimary,
                                     icon = { Icon(Icons.Rounded.Add, contentDescription = null) },
                                     text = { Text("Log Match") },
                                     shape = RoundedCornerShape(22.dp),
@@ -548,6 +560,12 @@ fun ScrimVaultMainScreen(
                                     },
                                     onOpenPdfStudio = {
                                         pdfRequest = PdfStudioRequest(PdfScope.CUSTOM, lobbies, "Full Vault Report")
+                                    },
+                                    onOpenSmartDelete = {
+                                        showSmartDeleteSheet = true
+                                    },
+                                    onReplayTutorial = {
+                                        showTutorialReplay = true
                                     },
                                     onTestOverlay = {
                                         if (!LiveSessionCoordinator.canDrawOverlays(context)) {
@@ -718,6 +736,54 @@ fun ScrimVaultMainScreen(
                 }
             },
             onDismiss = { pdfRequest = null }
+        )
+    }
+
+    showBatchScanLobbyId?.let { targetLobbyId ->
+        val targetLobby = lobbies.firstOrNull { it.id == targetLobbyId }
+        if (targetLobby != null) {
+            BatchScreenshotImportSheet(
+                lobby = targetLobby,
+                settings = settings,
+                onSaveBatch = { drafts ->
+                    showBatchScanLobbyId = null
+                    scope.launch {
+                        repository.batchSaveScannedMatches(targetLobby.id, drafts)
+                        LiveSessionCoordinator.refreshActiveControls(context)
+                    }
+                },
+                onDismiss = { showBatchScanLobbyId = null }
+            )
+        } else {
+            showBatchScanLobbyId = null
+        }
+    }
+
+    if (showSmartDeleteSheet) {
+        SmartDeleteSheet(
+            lobbies = lobbies,
+            onConfirmDelete = { ids, label ->
+                showSmartDeleteSheet = false
+                if (openedLobbyId in ids) openedLobbyId = null
+                scope.launch {
+                    val count = repository.deleteLobbiesByIds(ids, label)
+                    if (count > 0) LiveSessionCoordinator.refreshActiveControls(context)
+                }
+            },
+            onDismiss = { showSmartDeleteSheet = false }
+        )
+    }
+
+    if (showTutorialDialog && !showSplash) {
+        TutorialOverlayDialog(
+            onFinish = {
+                showTutorialReplay = false
+                if (!settings.tutorialSeen) {
+                    scope.launch {
+                        repository.updateSettings { it.copy(tutorialSeen = true) }
+                    }
+                }
+            }
         )
     }
 }

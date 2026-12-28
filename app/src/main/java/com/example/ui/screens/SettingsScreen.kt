@@ -31,14 +31,17 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AutoDelete
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.HelpOutline
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PictureAsPdf
+import androidx.compose.material.icons.rounded.PlayCircleOutline
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Save
@@ -110,6 +113,8 @@ fun SettingsScreen(
     onExportCsvAll: () -> Unit,
     onExportExcelAll: () -> Unit,
     onOpenPdfStudio: () -> Unit,
+    onOpenSmartDelete: () -> Unit,
+    onReplayTutorial: () -> Unit,
     onTestOverlay: () -> Unit,
     onShowMessage: (String) -> Unit,
     contentPadding: PaddingValues = PaddingValues()
@@ -243,18 +248,26 @@ fun SettingsScreen(
             }
         }
 
-        // ---- Material You Theme & Accent ----
+        // ---- Theme & Accent ----
         item {
-            SettingsCard(title = "Material You Appearance", icon = Icons.Rounded.Palette) {
-                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                    ThemeMode.entries.forEachIndexed { idx, mode ->
-                        SegmentedButton(
+            SettingsCard(title = "Appearance", icon = Icons.Rounded.Palette) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    ThemeMode.entries.forEach { mode ->
+                        FilterChip(
                             selected = settings.themeMode == mode,
                             onClick = { onUpdateSettings { it.copy(themeMode = mode) } },
-                            shape = SegmentedButtonDefaults.itemShape(idx, ThemeMode.entries.size)
-                        ) { Text(mode.label, maxLines = 1, fontSize = 11.sp) }
+                            label = { Text(mode.label, maxLines = 1, softWrap = false) }
+                        )
                     }
                 }
+                Text(
+                    "Accent color",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     AccentPreset.entries.forEach { preset ->
                         FilterChip(
@@ -332,7 +345,12 @@ fun SettingsScreen(
         // ---- Dynamic Island / Live Pill Calibrator ----
         item {
             val island = settings.islandSettings
-            SettingsCard(title = "Dynamic Island Calibrator", icon = Icons.Rounded.Layers) {
+            SettingsCard(title = "Dynamic Island (Optional)", icon = Icons.Rounded.Layers) {
+                Text(
+                    "Optional floating pill near your camera cutout. The app works completely fine without overlay permission.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
                 // Live visual phone bezel preview around punch-hole cutout
                 Box(
                     modifier = Modifier
@@ -582,6 +600,29 @@ fun SettingsScreen(
                     buttonLabel = ".CSV",
                     testTag = "settings_export_csv_button",
                     onClick = onExportCsvAll
+                )
+                StorageActionHintRow(
+                    icon = Icons.Rounded.AutoDelete,
+                    title = "Smart Delete",
+                    hint = "Safely remove empty, old, yearly, or all scrims (5s Undo included)",
+                    buttonLabel = "Clean",
+                    testTag = "settings_smart_delete_button",
+                    isDestructive = true,
+                    onClick = onOpenSmartDelete
+                )
+            }
+        }
+
+        // ---- Help & Replay Tutorial ----
+        item {
+            SettingsCard(title = "Help & Quick Tour", icon = Icons.Rounded.HelpOutline) {
+                StorageActionHintRow(
+                    icon = Icons.Rounded.PlayCircleOutline,
+                    title = "Replay Tutorial",
+                    hint = "Walk through Daily Slots, offline Batch Scan, Dynamic Island & Smart Delete",
+                    buttonLabel = "Replay",
+                    testTag = "settings_replay_tutorial_button",
+                    onClick = onReplayTutorial
                 )
             }
         }
@@ -857,11 +898,14 @@ private fun StorageActionHintRow(
     hint: String,
     buttonLabel: String,
     testTag: String,
+    isDestructive: Boolean = false,
     onClick: () -> Unit
 ) {
+    val accent = if (isDestructive) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
     Surface(
         shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceContainer,
+        color = if (isDestructive) MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f)
+        else MaterialTheme.colorScheme.surfaceContainer,
         modifier = Modifier.fillMaxWidth()
     ) {
         Row(
@@ -869,17 +913,29 @@ private fun StorageActionHintRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+            Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(20.dp))
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                Text(title, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold))
+                Text(
+                    title,
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                    color = if (isDestructive) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
+                )
                 Text(hint, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             FilledTonalButton(
                 onClick = onClick,
                 shape = RoundedCornerShape(50),
+                colors = if (isDestructive) {
+                    androidx.compose.material3.ButtonDefaults.filledTonalButtonColors(
+                        containerColor = MaterialTheme.colorScheme.error.copy(alpha = 0.14f),
+                        contentColor = MaterialTheme.colorScheme.error
+                    )
+                } else {
+                    androidx.compose.material3.ButtonDefaults.filledTonalButtonColors()
+                },
                 modifier = Modifier.testTag(testTag)
             ) {
-                Text(buttonLabel, fontWeight = FontWeight.Bold)
+                Text(buttonLabel, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
             }
         }
     }

@@ -197,7 +197,7 @@ class DynamicIslandOverlayService : Service() {
             clipToOutline = true
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
-                setColor(Color.parseColor("#0B1114"))
+                setColor(Color.parseColor("#F2E5D2"))
             }
         }
         val label = TextView(this).apply {

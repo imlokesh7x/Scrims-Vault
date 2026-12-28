@@ -35,6 +35,7 @@ import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Crop
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.DocumentScanner
 import androidx.compose.material.icons.rounded.DriveFileMove
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.EmojiEvents
@@ -110,6 +111,7 @@ fun LobbyDetailScreen(
     onDeleteLobby: () -> Unit,
     onMoveLobbyDate: (String) -> Unit,
     onToggleLive: () -> Unit,
+    onOpenBatchScan: () -> Unit,
     onAddMatchWithMap: (String) -> Unit,
     onEditMatch: (ScrimMatch) -> Unit,
     onDeleteMatch: (ScrimMatch) -> Unit,
@@ -306,6 +308,27 @@ fun LobbyDetailScreen(
                             }
                         }
 
+                        // Offline 1-Click Batch Screenshot Auto-Fill
+                        FilledTonalButton(
+                            onClick = onOpenBatchScan,
+                            shape = RoundedCornerShape(18.dp),
+                            modifier = Modifier.fillMaxWidth().testTag("lobby_batch_scan_button")
+                        ) {
+                            Icon(Icons.Rounded.DocumentScanner, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                "Batch Scan Screenshots (Offline)",
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                        Text(
+                            "Hint: Upload all ${lobby.plannedMatches} match screenshots at once to auto-fill Map, Rank & Kills without internet.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+
                         // Unique per-lobby frame color picker (no duplicate AUTO swatch!)
                         val activeColorKey = resolveLobbyAccentKey(lobby.lobbyAccentKey, lobby.timeLabel)
                         Row(
@@ -479,7 +502,7 @@ fun LobbyDetailScreen(
             item {
                 EmptyVaultState(
                     title = "No matches logged yet",
-                    subtitle = "Tap \"Log M$nextMatchNumber ($nextPresetMap)\" or pick a map chip above to start posting results!",
+                    subtitle = "Tap \"Batch Scan Screenshots\" to auto-fill offline, or use \"Log M$nextMatchNumber ($nextPresetMap)\" to enter manually.",
                     actionLabel = "Log M$nextMatchNumber • $nextPresetMap",
                     onAction = { onAddMatchWithMap(nextPresetMap) }
                 )

@@ -43,6 +43,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.DocumentScanner
 import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Layers
@@ -348,6 +349,12 @@ private fun WelcomeOnboardingPage() {
                 subtitle = "3:00 PM, 6:00 PM & 9:00 PM scrims ready out of the box — fully customizable."
             )
             OnboardingFeatureCard(
+                icon = Icons.Rounded.DocumentScanner,
+                accent = Color(0xFFE85A34),
+                title = "Batch Scan Screenshots (Offline)",
+                subtitle = "Upload all 6 match screenshots at once to auto-fill Map, Rank & Kills offline."
+            )
+            OnboardingFeatureCard(
                 icon = Icons.Rounded.EmojiEvents,
                 accent = Color(0xFFF59E0B),
                 title = "Dedicated Booyah Log",
@@ -583,11 +590,16 @@ private fun TeamAndPermissionsOnboardingPage(
                 )
                 PermissionActionRow(
                     icon = Icons.Rounded.Layers,
-                    title = "Dynamic Island / Live Pill",
-                    subtitle = "Floating pill near camera cutout",
+                    title = "Dynamic Island / Live Pill (Optional)",
+                    subtitle = "Optional floating pill — skip anytime, app works fully without it.",
                     granted = overlayGranted,
                     buttonTag = "onboarding_overlay_permission_button",
                     onRequest = onRequestOverlay
+                )
+                Text(
+                    "Both Live Mode controls are optional. You can enable, skip, or customize them later in Settings.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
         }

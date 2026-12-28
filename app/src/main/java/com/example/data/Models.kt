@@ -195,6 +195,7 @@ data class MapPresetConfig(
 
 data class AppSettings(
     val onboardingCompleted: Boolean = false,
+    val tutorialSeen: Boolean = false,
     val defaultTeamName: String = "",
     val teamLogoPath: String? = null,
     val recentTeamNames: List<String> = emptyList(),
@@ -203,7 +204,7 @@ data class AppSettings(
     val dailySlots: List<DailyLobbySlotPreset> = FreeFireDefaults.DEFAULT_DAILY_SLOTS,
     val autoShowDailySlots: Boolean = true,
     val scoring: ScoringConfig = ScoringConfig(),
-    val themeMode: ThemeMode = ThemeMode.SYSTEM,
+    val themeMode: ThemeMode = ThemeMode.LIGHT,
     val accentPreset: AccentPreset = AccentPreset.DYNAMIC_MONET,
     val regionName: String = "India",
     val timeZoneId: String = java.util.TimeZone.getDefault().id,
