@@ -42,6 +42,19 @@ object ScoringAndAnalytics {
         return runCatching { LocalDate.parse(dateIso).format(displayDayFormatter) }.getOrDefault(dateIso)
     }
 
+    fun formatLobbyDateCode(dateIso: String): String {
+        return runCatching {
+            LocalDate.parse(dateIso)
+                .format(DateTimeFormatter.ofPattern("d MMM", Locale.ENGLISH))
+                .uppercase(Locale.ENGLISH)
+        }.getOrDefault(dateIso)
+    }
+
+    fun formatLobbyRecordName(timeLabel: String, dateIso: String): String {
+        val cleanTime = timeLabel.trim().ifBlank { "6:00 PM" }
+        return "$cleanTime/${formatLobbyDateCode(dateIso)}"
+    }
+
     fun formatCurrency(amount: Double, symbol: String = "₹"): String {
         return if (amount % 1.0 == 0.0) {
             "$symbol${amount.toLong()}"
@@ -244,11 +257,11 @@ object ScoringAndAnalytics {
         lobby: ScrimLobby,
         config: ScoringConfig
     ): String = buildString {
-        appendLine("*${lobby.lobbyName}* — Free Fire Scrims")
+        appendLine("*${lobby.displayRecordName}* — Free Fire Scrims")
         appendLine("Team: *${lobby.teamName}*")
         appendLine("Date: ${formatShortDate(lobby.dateIso)} • ${lobby.timeLabel}")
         if (lobby.organizer.isNotBlank()) appendLine("Organizer: ${lobby.organizer}")
-        if (lobby.slotNumber.isNotBlank()) appendLine("Slot: #${lobby.slotNumber}")
+        if (lobby.slotNumber.isNotBlank()) appendLine("Room Slot: #${lobby.slotNumber}")
         appendLine("──────────────────")
         if (lobby.matches.isEmpty()) {
             appendLine("No matches logged yet.")
@@ -291,7 +304,7 @@ object ScoringAndAnalytics {
         appendLine("──────────────────")
         lobbies.forEachIndexed { idx, l ->
             val standing = l.overallStanding?.let { " • #$it" } ?: ""
-            appendLine("${idx + 1}. ${l.lobbyName} (${l.timeLabel}) — ${l.totalKills}K | *${l.totalPoints} pts*$standing")
+            appendLine("${idx + 1}. ${l.displayRecordName} — ${l.totalKills}K | *${l.totalPoints} pts*$standing")
         }
         appendLine("──────────────────")
         appendLine("Total Kills: *${stats.totalKills}* | Total Points: *${stats.totalPoints}*")

@@ -85,7 +85,9 @@ data class BatchDraftMatch(
     val confidence: String,
     val rawSnippet: String,
     val detectedRank: Boolean,
-    val detectedKills: Boolean
+    val detectedKills: Boolean,
+    val killsBreakdown: String = "",
+    val detectionNote: String = ""
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -125,7 +127,8 @@ fun BatchScreenshotImportSheet(
                 uri = uri,
                 teamNameHint = lobby.teamName.ifBlank { settings.defaultTeamName },
                 fallbackMap = fallbackMap,
-                allMaps = settings.allMaps
+                allMaps = settings.allMaps,
+                scoringConfig = settings.scoring
             )
             val item = BatchDraftMatch(
                 matchNumber = matchNum,
@@ -136,7 +139,9 @@ fun BatchScreenshotImportSheet(
                 confidence = parsed.confidenceLabel,
                 rawSnippet = parsed.rawSnippet,
                 detectedRank = parsed.detectedRank,
-                detectedKills = parsed.detectedKills
+                detectedKills = parsed.detectedKills,
+                killsBreakdown = parsed.killsBreakdownLabel,
+                detectionNote = parsed.detectionNote
             )
             if (replaceAt != null && replaceAt in drafts.indices) {
                 drafts[replaceAt] = item
@@ -441,32 +446,59 @@ private fun BatchDraftCard(
                             color = MaterialTheme.colorScheme.primary
                         )
                     }
-                    Box {
-                        Surface(
-                            shape = RoundedCornerShape(8.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            modifier = Modifier.clickable { mapMenuExpanded = true }
-                        ) {
-                            Text(
-                                "${draft.mapName} ▾",
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold)
-                            )
-                        }
-                        DropdownMenu(
-                            expanded = mapMenuExpanded,
-                            onDismissRequest = { mapMenuExpanded = false }
-                        ) {
-                            settings.allMaps.forEach { mapOption ->
-                                DropdownMenuItem(
-                                    text = { Text(mapOption) },
-                                    onClick = {
-                                        onUpdate(draft.copy(mapName = mapOption))
-                                        mapMenuExpanded = false
-                                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Box {
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                modifier = Modifier.clickable { mapMenuExpanded = true }
+                            ) {
+                                Text(
+                                    "${draft.mapName} ▾",
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold)
                                 )
                             }
+                            DropdownMenu(
+                                expanded = mapMenuExpanded,
+                                onDismissRequest = { mapMenuExpanded = false }
+                            ) {
+                                settings.allMaps.forEach { mapOption ->
+                                    DropdownMenuItem(
+                                        text = { Text(mapOption) },
+                                        onClick = {
+                                            onUpdate(draft.copy(mapName = mapOption))
+                                            mapMenuExpanded = false
+                                        }
+                                    )
+                                }
+                            }
                         }
+                        Text(
+                            "Pos: +$placePts • Kills: +$killPts",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontWeight = FontWeight.SemiBold,
+                                fontFeatureSettings = "tnum"
+                            ),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1
+                        )
+                    }
+                    if (draft.killsBreakdown.isNotBlank() || draft.detectionNote.isNotBlank()) {
+                        val hintText = buildList {
+                            if (draft.detectionNote.isNotBlank()) add(draft.detectionNote)
+                            if (draft.killsBreakdown.isNotBlank()) add("Squad: ${draft.killsBreakdown}")
+                        }.joinToString(" • ")
+                        Text(
+                            hintText,
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                            color = MaterialTheme.colorScheme.primary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
                 IconButton(onClick = onRemove) {

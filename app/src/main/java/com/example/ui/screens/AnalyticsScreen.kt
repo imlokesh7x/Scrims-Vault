@@ -90,7 +90,7 @@ fun AnalyticsScreen(
     onExportExcel: (List<ScrimLobby>, String) -> Unit,
     contentPadding: PaddingValues = PaddingValues()
 ) {
-    var windowMode by remember { mutableStateOf(AnalyticsWindow.MONTHLY) }
+    var windowMode by remember { mutableStateOf(AnalyticsWindow.DAILY) }
     var anchorDate by remember { mutableStateOf(LocalDate.now()) }
     var selectedMapFilter by remember { mutableStateOf<String?>(null) }
     var selectedTeamFilter by remember { mutableStateOf<String?>(null) }
@@ -355,10 +355,14 @@ fun AnalyticsScreen(
                             }
 
                             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                KpiMiniCard("Scrims Played", "${curStats.lobbyCount}", Modifier.weight(1f))
                                 KpiMiniCard("Matches", "${curStats.matchCount}", Modifier.weight(1f))
                                 KpiMiniCard("Kills", "${curStats.totalKills}", Modifier.weight(1f))
+                            }
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 KpiMiniCard("Avg Rank", "#${"%.1f".format(Locale.ENGLISH, curStats.avgRank)}", Modifier.weight(1f))
                                 KpiMiniCard("Booyah %", "${"%.0f".format(Locale.ENGLISH, curStats.booyahRate)}%", Modifier.weight(1f), icon = Icons.Rounded.EmojiEvents, accent = PodiumGold)
+                                KpiMiniCard("Booyahs", "${curStats.booyahCount}", Modifier.weight(1f), accent = PodiumGold)
                             }
                         }
                     }
@@ -399,7 +403,7 @@ fun AnalyticsScreen(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Text(
-                                        "${lobby.lobbyName} • M${m.matchNumber} ${m.mapName} (${m.kills}K)",
+                                        "${lobby.displayRecordName} • M${m.matchNumber} ${m.mapName} (${m.kills}K)",
                                         style = MaterialTheme.typography.bodySmall,
                                         modifier = Modifier.weight(1f)
                                     )

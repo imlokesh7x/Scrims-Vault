@@ -345,8 +345,8 @@ private fun WelcomeOnboardingPage() {
             OnboardingFeatureCard(
                 icon = Icons.Rounded.Schedule,
                 accent = Color(0xFF0277BD),
-                title = "Equal 6-Match Daily Slots",
-                subtitle = "3:00 PM, 6:00 PM & 9:00 PM scrims ready out of the box — fully customizable."
+                title = "Multiple Daily Lobbies",
+                subtitle = "Play lobbies at different timings (3 PM, 6 PM, 9 PM) — 6 matches form one lobby record."
             )
             OnboardingFeatureCard(
                 icon = Icons.Rounded.DocumentScanner,
@@ -455,7 +455,7 @@ private fun RegionSetupOnboardingPage(
                 DefaultInfoRow("Region", selectedRegion.regionName)
                 DefaultInfoRow("Currency Symbol", "${selectedRegion.currencySymbol.trim()} (${selectedRegion.currencyCode})")
                 DefaultInfoRow("Time Zone", selectedRegion.timeZoneId)
-                DefaultInfoRow("Daily Scrim Slots", "3 PM (6M) • 6 PM (6M) • 9 PM (6M)")
+                DefaultInfoRow("Default Lobby Timings", "3:00 PM • 6:00 PM • 9:00 PM (6 matches each)")
                 DefaultInfoRow("Scoring Preset", "Official 12-Team Free Fire (#1 = 12, Kill = 1)")
             }
         }

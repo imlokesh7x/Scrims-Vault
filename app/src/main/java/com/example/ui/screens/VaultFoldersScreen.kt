@@ -26,7 +26,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -38,16 +41,23 @@ import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.TableChart
+import androidx.compose.material.icons.rounded.ViewCarousel
 import androidx.compose.material3.AssistChip
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -82,6 +92,12 @@ import java.util.Locale
 private val BooyahGold = Color(0xFFFBBF24)
 private val BooyahGoldDeep = Color(0xFFB45309)
 
+private enum class VaultBrowseMode(val label: String) {
+    FILE_MANAGER("File Manager"),
+    SLIDING("Sliding View")
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun VaultFoldersScreen(
     lobbies: List<ScrimLobby>,
@@ -97,16 +113,36 @@ fun VaultFoldersScreen(
         ScoringAndAnalytics.buildVaultTree(lobbies, settings.scoring)
     }
 
+    var browseMode by remember { mutableStateOf(VaultBrowseMode.FILE_MANAGER) }
     var selectedMonthKey by remember { mutableStateOf<String?>(null) }
     var selectedWeekIndex by remember { mutableStateOf<Int?>(null) }
     var selectedDayIso by remember { mutableStateOf<String?>(null) }
+    var sliderMonthKey by remember { mutableStateOf<String?>(null) }
+    var sliderDayIso by remember { mutableStateOf<String?>(null) }
     var showBooyahLog by remember { mutableStateOf(false) }
+
+    LaunchedEffect(tree) {
+        if (tree.isNotEmpty() && tree.none { it.key == sliderMonthKey }) {
+            sliderMonthKey = tree.first().key
+        }
+    }
 
     val selectedMonth = tree.firstOrNull { it.key == selectedMonthKey }
     val selectedWeek = selectedMonth?.weeks?.firstOrNull { it.weekIndex == selectedWeekIndex }
     val selectedDay = selectedWeek?.days?.firstOrNull { it.dateIso == selectedDayIso }
 
-    BackHandler(enabled = showBooyahLog || selectedMonth != null) {
+    val sliderMonth = tree.firstOrNull { it.key == sliderMonthKey } ?: tree.firstOrNull()
+    val sliderDays = remember(sliderMonth) {
+        sliderMonth?.weeks?.flatMap { it.days }?.sortedByDescending { it.dateIso }.orEmpty()
+    }
+    LaunchedEffect(sliderMonth?.key, sliderDays) {
+        if (sliderDays.isNotEmpty() && sliderDays.none { it.dateIso == sliderDayIso }) {
+            sliderDayIso = sliderDays.first().dateIso
+        }
+    }
+    val sliderDay = sliderDays.firstOrNull { it.dateIso == sliderDayIso } ?: sliderDays.firstOrNull()
+
+    BackHandler(enabled = showBooyahLog || (browseMode == VaultBrowseMode.FILE_MANAGER && selectedMonth != null)) {
         when {
             showBooyahLog -> showBooyahLog = false
             selectedDay != null -> selectedDayIso = null
@@ -115,23 +151,35 @@ fun VaultFoldersScreen(
         }
     }
 
-    val currentLobbies = when {
-        selectedDay != null -> selectedDay.lobbies
-        selectedWeek != null -> selectedWeek.days.flatMap { it.lobbies }
-        selectedMonth != null -> selectedMonth.weeks.flatMap { w -> w.days.flatMap { it.lobbies } }
-        else -> lobbies
+    val currentLobbies = if (browseMode == VaultBrowseMode.SLIDING) {
+        sliderDay?.lobbies ?: sliderMonth?.weeks?.flatMap { w -> w.days.flatMap { it.lobbies } } ?: lobbies
+    } else {
+        when {
+            selectedDay != null -> selectedDay.lobbies
+            selectedWeek != null -> selectedWeek.days.flatMap { it.lobbies }
+            selectedMonth != null -> selectedMonth.weeks.flatMap { w -> w.days.flatMap { it.lobbies } }
+            else -> lobbies
+        }
     }
-    val currentLabel = when {
-        selectedDay != null -> ScoringAndAnalytics.formatShortDate(selectedDay.dateIso)
-        selectedWeek != null -> "${selectedMonth?.label} • ${selectedWeek.label}"
-        selectedMonth != null -> selectedMonth.label
-        else -> "FF_Scrim_Log"
+    val currentLabel = if (browseMode == VaultBrowseMode.SLIDING) {
+        sliderDay?.let { ScoringAndAnalytics.formatShortDate(it.dateIso) } ?: sliderMonth?.label ?: "FF_Scrim_Log"
+    } else {
+        when {
+            selectedDay != null -> ScoringAndAnalytics.formatShortDate(selectedDay.dateIso)
+            selectedWeek != null -> "${selectedMonth?.label} • ${selectedWeek.label}"
+            selectedMonth != null -> selectedMonth.label
+            else -> "FF_Scrim_Log"
+        }
     }
-    val currentScope = when {
-        selectedDay != null -> PdfScope.DAY
-        selectedWeek != null -> PdfScope.WEEK
-        selectedMonth != null -> PdfScope.MONTH
-        else -> PdfScope.CUSTOM
+    val currentScope = if (browseMode == VaultBrowseMode.SLIDING) {
+        if (sliderDay != null) PdfScope.DAY else if (sliderMonth != null) PdfScope.MONTH else PdfScope.CUSTOM
+    } else {
+        when {
+            selectedDay != null -> PdfScope.DAY
+            selectedWeek != null -> PdfScope.WEEK
+            selectedMonth != null -> PdfScope.MONTH
+            else -> PdfScope.CUSTOM
+        }
     }
 
     val booyahMatches = remember(currentLobbies) {
@@ -215,47 +263,74 @@ fun VaultFoldersScreen(
                     }
                 }
 
-                // Breadcrumb chips
+                // Dual Layout Switcher: File Manager vs Sliding Month/Date/Lobby
                 item {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        AssistChip(
-                            onClick = {
-                                selectedMonthKey = null
-                                selectedWeekIndex = null
-                                selectedDayIso = null
-                            },
-                            label = { Text("Vault") },
-                            leadingIcon = { Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp)) }
-                        )
-                        if (selectedMonth != null) {
-                            Icon(Icons.Rounded.ChevronRight, contentDescription = null, modifier = Modifier.size(16.dp))
+                    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                        VaultBrowseMode.entries.forEachIndexed { idx, mode ->
+                            SegmentedButton(
+                                selected = browseMode == mode,
+                                onClick = { browseMode = mode },
+                                shape = SegmentedButtonDefaults.itemShape(idx, VaultBrowseMode.entries.size),
+                                icon = {
+                                    SegmentedButtonDefaults.Icon(active = browseMode == mode) {
+                                        Icon(
+                                            imageVector = if (mode == VaultBrowseMode.FILE_MANAGER) Icons.Rounded.Folder else Icons.Rounded.ViewCarousel,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                },
+                                modifier = Modifier.testTag("vault_mode_${mode.name.lowercase()}")
+                            ) {
+                                Text(mode.label, maxLines = 1, softWrap = false)
+                            }
+                        }
+                    }
+                }
+
+                // Breadcrumb chips (only in File Manager layout)
+                if (browseMode == VaultBrowseMode.FILE_MANAGER) {
+                    item {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
                             AssistChip(
                                 onClick = {
+                                    selectedMonthKey = null
                                     selectedWeekIndex = null
                                     selectedDayIso = null
                                 },
-                                label = { Text(selectedMonth.label) }
+                                label = { Text("Vault") },
+                                leadingIcon = { Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp)) }
                             )
-                        }
-                        if (selectedWeek != null) {
-                            Icon(Icons.Rounded.ChevronRight, contentDescription = null, modifier = Modifier.size(16.dp))
-                            AssistChip(
-                                onClick = { selectedDayIso = null },
-                                label = { Text(selectedWeek.label) }
-                            )
-                        }
-                        if (selectedDay != null) {
-                            Icon(Icons.Rounded.ChevronRight, contentDescription = null, modifier = Modifier.size(16.dp))
-                            AssistChip(
-                                onClick = {},
-                                label = { Text(ScoringAndAnalytics.formatShortDate(selectedDay.dateIso)) }
-                            )
+                            if (selectedMonth != null) {
+                                Icon(Icons.Rounded.ChevronRight, contentDescription = null, modifier = Modifier.size(16.dp))
+                                AssistChip(
+                                    onClick = {
+                                        selectedWeekIndex = null
+                                        selectedDayIso = null
+                                    },
+                                    label = { Text(selectedMonth.label) }
+                                )
+                            }
+                            if (selectedWeek != null) {
+                                Icon(Icons.Rounded.ChevronRight, contentDescription = null, modifier = Modifier.size(16.dp))
+                                AssistChip(
+                                    onClick = { selectedDayIso = null },
+                                    label = { Text(selectedWeek.label) }
+                                )
+                            }
+                            if (selectedDay != null) {
+                                Icon(Icons.Rounded.ChevronRight, contentDescription = null, modifier = Modifier.size(16.dp))
+                                AssistChip(
+                                    onClick = {},
+                                    label = { Text(ScoringAndAnalytics.formatShortDate(selectedDay.dateIso)) }
+                                )
+                            }
                         }
                     }
                 }
@@ -360,10 +435,222 @@ fun VaultFoldersScreen(
                         EmptyVaultState(
                             icon = Icons.Rounded.Folder,
                             title = "Vault is empty",
-                            subtitle = "Once you create a scrim lobby, FF ScrimLog automatically organizes it into Year / Month / Week / Day folders.",
+                            subtitle = "Once you create a lobby record, FF ScrimLog organizes it automatically in both File Manager folders and Sliding View.",
                             actionLabel = "+ Create First Lobby",
                             onAction = { onAddLobbyOnDate(java.time.LocalDate.now().toString()) }
                         )
+                    }
+                } else if (browseMode == VaultBrowseMode.SLIDING) {
+                    item {
+                        Text(
+                            "Slide Months",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(Modifier.size(6.dp))
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(tree, key = { it.key }) { month ->
+                                val selected = sliderMonth?.key == month.key
+                                Surface(
+                                    shape = RoundedCornerShape(18.dp),
+                                    color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerLow,
+                                    modifier = Modifier
+                                        .border(
+                                            width = 1.dp,
+                                            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                                            shape = RoundedCornerShape(18.dp)
+                                        )
+                                        .clickable { sliderMonthKey = month.key }
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                    ) {
+                                        Text(
+                                            month.label,
+                                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                            color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Text(
+                                            "${month.stats.lobbyCount} Lobbies • ${month.stats.totalPoints} pts",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                            color = if (selected) MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.85f)
+                                            else MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if (sliderDays.isNotEmpty()) {
+                        item {
+                            Text(
+                                "Slide Dates",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Spacer(Modifier.size(6.dp))
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                items(sliderDays, key = { it.dateIso }) { day ->
+                                    val selected = sliderDay?.dateIso == day.dateIso
+                                    val dateCode = ScoringAndAnalytics.formatLobbyDateCode(day.dateIso)
+                                    Surface(
+                                        shape = RoundedCornerShape(16.dp),
+                                        color = if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
+                                        modifier = Modifier
+                                            .border(
+                                                width = if (selected) 1.5.dp else 1.dp,
+                                                color = if (selected) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                                                shape = RoundedCornerShape(16.dp)
+                                            )
+                                            .clickable { sliderDayIso = day.dateIso }
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                                        ) {
+                                            Text(
+                                                dateCode,
+                                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                                color = if (selected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurface
+                                            )
+                                            Text(
+                                                "${day.lobbies.size}L • ${day.stats.totalPoints} pts",
+                                                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                                color = if (selected) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    sliderDay?.let { day ->
+                        item {
+                            val lobbyPagerState = rememberPagerState(
+                                initialPage = 0,
+                                pageCount = { day.lobbies.size.coerceAtLeast(1) }
+                            )
+                            LaunchedEffect(day.dateIso) {
+                                lobbyPagerState.scrollToPage(0)
+                            }
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        "Lobbies • ${ScoringAndAnalytics.formatLobbyDateCode(day.dateIso)} (${day.lobbies.size})",
+                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    if (day.lobbies.size > 1) {
+                                        Text(
+                                            "Swipe ⇄ ${lobbyPagerState.currentPage + 1}/${day.lobbies.size}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                }
+
+                                HorizontalPager(
+                                    state = lobbyPagerState,
+                                    pageSpacing = 12.dp,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) { page ->
+                                    val lobby = day.lobbies[page]
+                                    val pal = lobbyAccentPalette(lobby.lobbyAccentKey, lobby.timeLabel)
+                                    Surface(
+                                        shape = RoundedCornerShape(24.dp),
+                                        color = pal.container,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .border(1.4.dp, pal.border, RoundedCornerShape(24.dp))
+                                            .fluidPressScale { onOpenLobby(lobby.id) }
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(18.dp),
+                                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(
+                                                        lobby.displayRecordName,
+                                                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
+                                                        color = pal.primary
+                                                    )
+                                                    Row(
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                                    ) {
+                                                        Icon(Icons.Rounded.Groups, contentDescription = null, modifier = Modifier.size(15.dp), tint = pal.primary)
+                                                        Text(lobby.teamName, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurface)
+                                                    }
+                                                }
+                                                Column(horizontalAlignment = Alignment.End) {
+                                                    Text(
+                                                        "${lobby.totalPoints}",
+                                                        style = MaterialTheme.typography.headlineMedium.copy(
+                                                            fontWeight = FontWeight.ExtraBold,
+                                                            fontFeatureSettings = "tnum"
+                                                        ),
+                                                        color = pal.primary
+                                                    )
+                                                    Text("pts", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                }
+                                            }
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                KpiMiniCard("Matches", "${lobby.matches.size}/${lobby.plannedMatches}", Modifier.weight(1f))
+                                                KpiMiniCard("Kills", "${lobby.totalKills}", Modifier.weight(1f))
+                                                KpiMiniCard("Booyahs", "${lobby.booyahCount}", Modifier.weight(1f), accent = BooyahGoldDeep)
+                                            }
+                                        }
+                                    }
+                                }
+
+                                if (day.lobbies.size > 1) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.Center,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        repeat(day.lobbies.size) { dotIdx ->
+                                            val active = lobbyPagerState.currentPage == dotIdx
+                                            Box(
+                                                modifier = Modifier
+                                                    .padding(horizontal = 3.dp)
+                                                    .size(width = if (active) 20.dp else 7.dp, height = 7.dp)
+                                                    .clip(RoundedCornerShape(50))
+                                                    .background(
+                                                        if (active) MaterialTheme.colorScheme.primary
+                                                        else MaterialTheme.colorScheme.outlineVariant
+                                                    )
+                                            )
+                                        }
+                                    }
+                                }
+
+                                FilledTonalButton(
+                                    onClick = { onAddLobbyOnDate(day.dateIso) },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Add Lobby on ${ScoringAndAnalytics.formatLobbyDateCode(day.dateIso)}")
+                                }
+                            }
+                        }
                     }
                 } else when {
                     selectedMonth == null -> {
@@ -541,7 +828,7 @@ private fun BooyahLogSubScreen(
                                             style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
                                         )
                                         Text(
-                                            "${lobby.lobbyName} • M${match.matchNumber}",
+                                            "${lobby.displayRecordName} • M${match.matchNumber}",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )

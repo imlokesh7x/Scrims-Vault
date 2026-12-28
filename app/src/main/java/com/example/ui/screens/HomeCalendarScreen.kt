@@ -454,7 +454,7 @@ fun HomeCalendarScreen(
                         }
                     }
                     Text(
-                        text = if (selectedDayLobbies.isEmpty()) "Ready for daily tournament slots"
+                        text = if (selectedDayLobbies.isEmpty()) "No lobbies recorded on this date yet"
                         else "${selectedDayStats.lobbyCount} lobbies • ${selectedDayStats.matchCount} matches • ${selectedDayStats.mapsPlayed.joinToString(", ").ifBlank { "No matches yet" }}",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -527,13 +527,15 @@ fun HomeCalendarScreen(
             }
         }
 
-        // ---- Default Daily Lobby Slots (3:00 PM • 6:00 PM • 9:00 PM) ----
+        // ---- Default Lobby Timings (3:00 PM • 6:00 PM • 9:00 PM) ----
         if (settings.autoShowDailySlots && settings.dailySlots.any { it.enabled }) {
             item {
                 val enabledSlots = settings.dailySlots.filter { it.enabled }
+                val dateCode = remember(selectedDateIso) { ScoringAndAnalytics.formatLobbyDateCode(selectedDateIso) }
                 val missingSlots = enabledSlots.filter { slot ->
                     selectedDayLobbies.none {
                         it.timeLabel.equals(slot.timeLabel, ignoreCase = true) ||
+                            it.lobbyName.equals(ScoringAndAnalytics.formatLobbyRecordName(slot.timeLabel, selectedDateIso), ignoreCase = true) ||
                             it.lobbyName.equals(slot.lobbyTitle, ignoreCase = true)
                     }
                 }
@@ -545,7 +547,7 @@ fun HomeCalendarScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                "Default Scrim Slots",
+                                "Lobby Timings (6 Matches Each)",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -577,12 +579,12 @@ fun HomeCalendarScreen(
                                         Box(Modifier.size(8.dp).clip(CircleShape).background(pal.primary))
                                         Column {
                                             Text(
-                                                slot.timeLabel,
+                                                "${slot.timeLabel}/$dateCode",
                                                 style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
                                                 color = pal.primary
                                             )
                                             Text(
-                                                "${slot.matchCount}M Preset",
+                                                "${slot.matchCount} Matches",
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
@@ -596,13 +598,13 @@ fun HomeCalendarScreen(
             }
         }
 
-        // ---- Day Lobbies List (Color-Coded per Slot!) ----
+        // ---- Day Lobbies List (Color-Coded per Timing!) ----
         if (selectedDayLobbies.isEmpty()) {
             item {
                 EmptyVaultState(
-                    title = "No lobbies opened on this date",
-                    subtitle = "Tap any Default Scrim Slot above (3 PM • 6 PM • 9 PM) to launch with its Free Fire map rotation pre-loaded!",
-                    actionLabel = "Load Today's Standard Slots",
+                    title = "No lobbies recorded on this date",
+                    subtitle = "Tap a lobby timing above (3:00 PM, 6:00 PM, 9:00 PM) to open a 6-match lobby record with its map rotation ready.",
+                    actionLabel = "Load Today's Lobbies",
                     onAction = { onLoadAllSlotsForDate(selectedDateIso) }
                 )
             }
@@ -809,17 +811,10 @@ fun LobbySummaryCard(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Surface(color = pal.badgeBg, shape = RoundedCornerShape(50)) {
-                        Text(
-                            lobby.timeLabel,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                            color = pal.primary
-                        )
-                    }
                     Text(
-                        text = lobby.lobbyName,
-                        style = MaterialTheme.typography.titleMedium,
+                        text = lobby.displayRecordName,
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                        color = pal.primary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false)

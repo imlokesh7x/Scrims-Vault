@@ -48,9 +48,9 @@ object FreeFireDefaults {
     )
 
     val DEFAULT_DAILY_SLOTS = listOf(
-        DailyLobbySlotPreset(id = "slot_3pm", timeLabel = "3:00 PM", lobbyTitle = "3:00 PM Scrims", matchCount = 6, accentKey = "OCEAN"),
-        DailyLobbySlotPreset(id = "slot_6pm", timeLabel = "6:00 PM", lobbyTitle = "6:00 PM Scrims", matchCount = 6, accentKey = "AMBER"),
-        DailyLobbySlotPreset(id = "slot_9pm", timeLabel = "9:00 PM", lobbyTitle = "9:00 PM Scrims", matchCount = 6, accentKey = "IRIS")
+        DailyLobbySlotPreset(id = "slot_3pm", timeLabel = "3:00 PM", lobbyTitle = "3:00 PM Lobby", matchCount = 6, accentKey = "OCEAN"),
+        DailyLobbySlotPreset(id = "slot_6pm", timeLabel = "6:00 PM", lobbyTitle = "6:00 PM Lobby", matchCount = 6, accentKey = "AMBER"),
+        DailyLobbySlotPreset(id = "slot_9pm", timeLabel = "9:00 PM", lobbyTitle = "9:00 PM Lobby", matchCount = 6, accentKey = "IRIS")
     )
 
     val REGION_PRESETS = listOf(
@@ -264,6 +264,8 @@ data class ScrimLobby(
     val isPrizeStanding: Boolean
         get() = overallStanding != null && (overallStanding in 1..3 || (top4PrizeEligible && overallStanding == 4))
     val lastMatch: ScrimMatch? get() = matches.maxByOrNull { it.matchNumber }
+    val displayRecordName: String
+        get() = ScoringAndAnalytics.formatLobbyRecordName(timeLabel, dateIso)
 }
 
 data class PeriodStats(

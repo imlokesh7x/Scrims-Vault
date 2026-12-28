@@ -111,8 +111,9 @@ fun LobbyEditorSheet(
             OutlinedTextField(
                 value = lobbyName,
                 onValueChange = { lobbyName = it },
-                label = { Text("Lobby Name") },
-                placeholder = { Text("e.g. 6:00 PM Paid Scrims") },
+                label = { Text("Lobby Name (optional)") },
+                placeholder = { Text(ScoringAndAnalytics.formatLobbyRecordName(timeLabel, dateIso)) },
+                supportingText = { Text("Leave blank to auto-name as ${ScoringAndAnalytics.formatLobbyRecordName(timeLabel, dateIso)}") },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth().testTag("lobby_sheet_name_input")
             )
@@ -120,7 +121,7 @@ fun LobbyEditorSheet(
                 value = teamName,
                 onValueChange = { teamName = it },
                 label = { Text("Team Name for This Lobby") },
-                placeholder = { Text(settings.defaultTeamName.ifBlank { "Override slot name" }) },
+                placeholder = { Text(settings.defaultTeamName.ifBlank { "Override team name for this lobby" }) },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth().testTag("lobby_sheet_team_input")
             )
@@ -156,7 +157,7 @@ fun LobbyEditorSheet(
                 OutlinedTextField(
                     value = slotNumber,
                     onValueChange = { slotNumber = it },
-                    label = { Text("Slot #") },
+                    label = { Text("Room Slot #") },
                     singleLine = true,
                     modifier = Modifier.weight(0.7f)
                 )
@@ -224,7 +225,9 @@ fun LobbyEditorSheet(
                         ScrimLobby(
                             id = existingLobby?.id ?: UUID.randomUUID().toString(),
                             dateIso = safeDate,
-                            lobbyName = lobbyName.trim().ifBlank { "$timeLabel Scrims" },
+                            lobbyName = lobbyName.trim().ifBlank {
+                                ScoringAndAnalytics.formatLobbyRecordName(timeLabel, safeDate)
+                            },
                             teamName = teamName.trim().ifBlank { settings.defaultTeamName.ifBlank { "My Squad" } },
                             organizer = organizer.trim(),
                             slotNumber = slotNumber.trim(),
@@ -342,7 +345,7 @@ fun QuickAddEditMatchSheet(
                         FilterChip(
                             selected = selectedLobbyId == lobby.id,
                             onClick = { selectedLobbyId = lobby.id },
-                            label = { Text("${lobby.lobbyName} (${lobby.timeLabel})") }
+                            label = { Text(lobby.displayRecordName) }
                         )
                     }
                     FilterChip(
@@ -555,7 +558,10 @@ fun GlobalSearchSheet(
         val q = query.trim().lowercase()
         if (q.isEmpty()) lobbies.take(15)
         else lobbies.filter { lobby ->
-            lobby.lobbyName.lowercase().contains(q) ||
+            lobby.displayRecordName.lowercase().contains(q) ||
+                lobby.lobbyName.lowercase().contains(q) ||
+                lobby.timeLabel.lowercase().contains(q) ||
+                ScoringAndAnalytics.formatLobbyDateCode(lobby.dateIso).lowercase().contains(q) ||
                 lobby.teamName.lowercase().contains(q) ||
                 lobby.organizer.lowercase().contains(q) ||
                 lobby.dateIso.contains(q) ||
@@ -577,7 +583,7 @@ fun GlobalSearchSheet(
             OutlinedTextField(
                 value = query,
                 onValueChange = { query = it },
-                placeholder = { Text("Search lobby, team name, organizer, map, notes...") },
+                placeholder = { Text("Search 3:00 PM/27 DEC, team, organizer, map...") },
                 leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
                 trailingIcon = if (query.isNotEmpty()) {
                     { IconButton(onClick = { query = "" }) { Icon(Icons.Rounded.Close, contentDescription = "Clear") } }
@@ -614,9 +620,12 @@ fun GlobalSearchSheet(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Text(lobby.lobbyName, style = MaterialTheme.typography.titleSmall)
+                                    Text(lobby.displayRecordName, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold))
+                                    val customSuffix = if (lobby.lobbyName.isNotBlank() &&
+                                        !lobby.lobbyName.equals(lobby.displayRecordName, ignoreCase = true)
+                                    ) " • ${lobby.lobbyName}" else ""
                                     Text(
-                                        "${lobby.teamName} • ${ScoringAndAnalytics.formatShortDate(lobby.dateIso)} • ${lobby.matches.size}M",
+                                        "${lobby.teamName}$customSuffix • ${lobby.matches.size}/${lobby.plannedMatches}M",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -641,11 +650,12 @@ fun QuickLogChooserSheet(
     dateIso: String,
     dayLobbies: List<ScrimLobby>,
     settings: AppSettings,
-    onPickLobby: (ScrimLobby, String) -> Unit,
-    onPickDefaultSlot: (com.example.data.DailyLobbySlotPreset) -> Unit,
+    onPickLobby: (ScrimLobby) -> Unit,
+    onPickLobbyTiming: (com.example.data.DailyLobbySlotPreset) -> Unit,
     onCreateCustomLobby: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    val dateCode = remember(dateIso) { ScoringAndAnalytics.formatLobbyDateCode(dateIso) }
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(
             modifier = Modifier
@@ -654,70 +664,92 @@ fun QuickLogChooserSheet(
                 .padding(bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Text("Log a Match — Choose Lobby", style = MaterialTheme.typography.titleLarge)
+            Text("Log a Match — Choose Lobby Timings", style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold))
             Text(
-                ScoringAndAnalytics.formatFullDate(dateIso),
+                "${ScoringAndAnalytics.formatFullDate(dateIso)} • Opens full lobby record directly",
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
 
-            dayLobbies.forEach { lobby ->
-                val pal = com.example.ui.theme.lobbyAccentPalette(lobby.lobbyAccentKey, lobby.timeLabel)
-                val nextM = lobby.matches.size + 1
-                val nextMap = settings.mapPresets.mapForMatch(nextM, lobby.plannedMatches)
-                Surface(
-                    shape = RoundedCornerShape(18.dp),
-                    color = pal.container,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable {
-                            onDismiss()
-                            onPickLobby(lobby, nextMap)
-                        }
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+            if (dayLobbies.isNotEmpty()) {
+                Text("Existing Lobbies", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                dayLobbies.forEach { lobby ->
+                    val pal = com.example.ui.theme.lobbyAccentPalette(lobby.lobbyAccentKey, lobby.timeLabel)
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = pal.container,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                onDismiss()
+                                onPickLobby(lobby)
+                            }
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("${lobby.timeLabel} • ${lobby.lobbyName}", style = MaterialTheme.typography.titleSmall, color = pal.primary)
-                            Text(
-                                "${lobby.teamName} • Next: M$nextM ($nextMap)",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        Surface(color = pal.badgeBg, shape = RoundedCornerShape(50)) {
-                            Text(
-                                "${lobby.matches.size}/${lobby.plannedMatches}M",
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold, fontFeatureSettings = "tnum"),
-                                color = pal.primary
-                            )
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    lobby.displayRecordName,
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = pal.primary
+                                )
+                                Text(
+                                    "${lobby.teamName} • ${lobby.plannedMatches} Matches • Tap to open lobby",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Surface(color = pal.badgeBg, shape = RoundedCornerShape(50)) {
+                                Text(
+                                    "${lobby.matches.size}/${lobby.plannedMatches}M",
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold, fontFeatureSettings = "tnum"),
+                                    color = pal.primary
+                                )
+                            }
                         }
                     }
                 }
             }
 
-            val missingSlots = settings.dailySlots.filter { slot ->
+            val missingTimings = settings.dailySlots.filter { slot ->
                 slot.enabled && dayLobbies.none {
                     it.timeLabel.equals(slot.timeLabel, ignoreCase = true) ||
+                        it.lobbyName.equals(ScoringAndAnalytics.formatLobbyRecordName(slot.timeLabel, dateIso), ignoreCase = true) ||
                         it.lobbyName.equals(slot.lobbyTitle, ignoreCase = true)
                 }
             }
-            if (missingSlots.isNotEmpty()) {
-                Text("Standard Daily Slots", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                missingSlots.forEach { slot ->
-                    val pal = com.example.ui.theme.lobbyAccentPalette(slot.accentKey, slot.timeLabel)
+            if (missingTimings.isNotEmpty()) {
+                Text("Lobby Timings", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                missingTimings.forEach { timing ->
+                    val pal = com.example.ui.theme.lobbyAccentPalette(timing.accentKey, timing.timeLabel)
+                    val recordLabel = ScoringAndAnalytics.formatLobbyRecordName(timing.timeLabel, dateIso)
                     OutlinedButton(
                         onClick = {
                             onDismiss()
-                            onPickDefaultSlot(slot)
+                            onPickLobbyTiming(timing)
                         },
+                        shape = RoundedCornerShape(16.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text("+ Start ${slot.timeLabel} (${slot.matchCount}M Preset)", color = pal.primary)
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                            horizontalAlignment = Alignment.Start
+                        ) {
+                            Text(
+                                "${timing.timeLabel} Scrims  •  $recordLabel",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                color = pal.primary
+                            )
+                            Text(
+                                "${timing.matchCount} Matches • Creates & opens lobby for $dateCode",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
                 }
             }
@@ -731,7 +763,7 @@ fun QuickLogChooserSheet(
             ) {
                 Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
-                Text("Create Custom Lobby")
+                Text("Create Custom Lobby Timing")
             }
         }
     }

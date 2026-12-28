@@ -463,8 +463,8 @@ fun ScrimVaultMainScreen(
                                         scope.launch {
                                             val count = repository.ensureAllDailySlotsForDate(date)
                                             showToast(
-                                                if (count > 0) "Loaded $count default scrim slots"
-                                                else "All default slots are already loaded"
+                                                if (count > 0) "Created $count lobby records"
+                                                else "All default lobby timings already exist"
                                             )
                                         }
                                     },
@@ -642,19 +642,13 @@ fun ScrimVaultMainScreen(
             dateIso = selectedDateIso,
             dayLobbies = dayLobbies,
             settings = settings,
-            onPickLobby = { chosenLobby, nextMap ->
-                matchSheetLobbyId = chosenLobby.id
-                matchSheetInitialMap = nextMap
-                matchSheetEditTarget = null
-                showMatchSheet = true
+            onPickLobby = { chosenLobby ->
+                openedLobbyId = chosenLobby.id
             },
-            onPickDefaultSlot = { slot ->
+            onPickLobbyTiming = { timing ->
                 scope.launch {
-                    val created = repository.ensureDailySlotLobby(selectedDateIso, slot)
-                    matchSheetLobbyId = created.id
-                    matchSheetInitialMap = settings.mapPresets.mapForMatch(created.matches.size + 1, created.plannedMatches)
-                    matchSheetEditTarget = null
-                    showMatchSheet = true
+                    val created = repository.ensureDailySlotLobby(selectedDateIso, timing)
+                    openedLobbyId = created.id
                 }
             },
             onCreateCustomLobby = {

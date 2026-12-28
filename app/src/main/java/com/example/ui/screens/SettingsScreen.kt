@@ -283,10 +283,10 @@ fun SettingsScreen(
             }
         }
 
-        // ---- Default Daily Lobby Slots & Editable Map Rotation Presets ----
+        // ---- Default Lobby Timings & Editable Map Rotation Presets ----
         item {
-            SettingsCard(title = "Daily Slots & Map Presets", icon = Icons.Rounded.SportsEsports) {
-                SettingSwitchRow("Show Default Slots on Home Calendar", settings.autoShowDailySlots) { v ->
+            SettingsCard(title = "Lobby Timings & Map Presets", icon = Icons.Rounded.SportsEsports) {
+                SettingSwitchRow("Show Default Lobby Timings on Calendar", settings.autoShowDailySlots) { v ->
                     onUpdateSettings { it.copy(autoShowDailySlots = v) }
                 }
                 Text(
@@ -295,12 +295,12 @@ fun SettingsScreen(
                     color = MaterialTheme.colorScheme.primary
                 )
                 Text(
-                    "6M Lobby: " + settings.mapPresets.sixMatchMaps.mapIndexed { i, m -> "M${i + 1} $m" }.joinToString(" • "),
+                    "6-Match Lobby: " + settings.mapPresets.sixMatchMaps.mapIndexed { i, m -> "M${i + 1} $m" }.joinToString(" • "),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Text(
-                    "4M Lobby: " + settings.mapPresets.fourMatchMaps.mapIndexed { i, m -> "M${i + 1} $m" }.joinToString(" • "),
+                    "4-Match Lobby: " + settings.mapPresets.fourMatchMaps.mapIndexed { i, m -> "M${i + 1} $m" }.joinToString(" • "),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -309,7 +309,7 @@ fun SettingsScreen(
                         onClick = { showSlotsDialog = true },
                         modifier = Modifier.weight(1f).testTag("settings_customize_slots_button")
                     ) {
-                        Text("Customize Slots")
+                        Text("Edit Timings")
                     }
                     OutlinedButton(
                         onClick = { showMapPresetsDialog = true },
@@ -619,7 +619,7 @@ fun SettingsScreen(
                 StorageActionHintRow(
                     icon = Icons.Rounded.PlayCircleOutline,
                     title = "Replay Tutorial",
-                    hint = "Walk through Daily Slots, offline Batch Scan, Dynamic Island & Smart Delete",
+                    hint = "Walk through Calendar, Batch Scan, Vault Management, PDF Export & Dynamic Island",
                     buttonLabel = "Replay",
                     testTag = "settings_replay_tutorial_button",
                     onClick = onReplayTutorial
@@ -952,7 +952,7 @@ private fun DefaultSlotsEditorDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Customize Default Slots") },
+        title = { Text("Customize Lobby Timings") },
         text = {
             LazyColumn(
                 modifier = Modifier.height(380.dp),
@@ -960,7 +960,7 @@ private fun DefaultSlotsEditorDialog(
             ) {
                 item {
                     Text(
-                        "All three default slots start equal at 6 matches. Change any slot to 4M, 6M, or add custom times.",
+                        "Each lobby holds 6 matches by default. Adjust the match count or add custom lobby timings.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -979,7 +979,7 @@ private fun DefaultSlotsEditorDialog(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Text(slot.lobbyTitle, style = MaterialTheme.typography.titleSmall, color = pal.primary)
+                                Text("${slot.timeLabel} Lobby", style = MaterialTheme.typography.titleSmall, color = pal.primary)
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Switch(
                                         checked = slot.enabled,
@@ -1058,7 +1058,7 @@ private fun DefaultSlotsEditorDialog(
                                 val nextColor = com.example.ui.theme.LobbyFrameColorKeys.firstOrNull { it !in usedKeys } ?: "EMERALD"
                                 draftSlots = draftSlots + com.example.data.DailyLobbySlotPreset(
                                     timeLabel = clean,
-                                    lobbyTitle = "$clean Scrims",
+                                    lobbyTitle = "$clean Lobby",
                                     matchCount = 6,
                                     accentKey = nextColor
                                 )
@@ -1069,7 +1069,7 @@ private fun DefaultSlotsEditorDialog(
                 }
             }
         },
-        confirmButton = { TextButton(onClick = { onSave(draftSlots) }) { Text("Save Slots") } },
+        confirmButton = { TextButton(onClick = { onSave(draftSlots) }) { Text("Save Timings") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
     )
 }

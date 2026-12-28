@@ -24,7 +24,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.DocumentScanner
-import androidx.compose.material.icons.rounded.EmojiEvents
+import androidx.compose.material.icons.rounded.FolderCopy
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material3.Button
@@ -64,17 +64,33 @@ private val TutorialSteps = listOf(
         icon = Icons.Rounded.CalendarMonth,
         accent = Color(0xFF0277BD),
         badge = "HOME CALENDAR",
-        title = "Daily Equal 6-Match Slots",
-        body = "3:00 PM, 6:00 PM, and 9:00 PM scrims are ready every day with 6 matches each and unique color-coded frames.",
-        tip = "Tip: Customize slot times or match counts anytime inside Settings."
+        title = "Calendar-Organized Records",
+        body = "Every record is organized in a calendar format. Tap any date to instantly and easily view the selected match performance.",
+        tip = "Tip: Switch between Month Grid and Week Strip anytime."
     ),
     TutorialStep(
         icon = Icons.Rounded.DocumentScanner,
         accent = Color(0xFFE85A34),
-        badge = "NEW • 100% OFFLINE",
-        title = "One-Click Batch Screenshot Fill",
-        body = "Open any lobby and tap \"Batch Scan\". Select all 6 match screenshots at once — offline OCR reads Map, Rank, Kills & Points automatically.",
-        tip = "Tip: Amber 'Review' pills highlight any row to quickly double-check before tapping Save."
+        badge = "100% OFFLINE SCAN",
+        title = "One-Click Batch Screenshot",
+        body = "Create a lobby record and tap Batch Scan. Simply provide the match screenshot, and this feature will automatically fill in the match details and results—saving time quickly and effortlessly.",
+        tip = "Tip: Review any highlighted rows before saving to lock in total squad kills, rank & position points."
+    ),
+    TutorialStep(
+        icon = Icons.Rounded.FolderCopy,
+        accent = Color(0xFFD97706),
+        badge = "VAULT MANAGEMENT",
+        title = "Vault Management",
+        body = "Easily track all your records in a file-manager-style structure, or switch to the new sliding view to glide through Months, Dates, and Lobbies.",
+        tip = "Tip: Every file is stored safely in Documents/FF_Scrim_Log."
+    ),
+    TutorialStep(
+        icon = Icons.Rounded.PictureAsPdf,
+        accent = Color(0xFF00796B),
+        badge = "REPORTS & CLEANUP",
+        title = "Reports & Smart Delete",
+        body = "Export any record in PDF format and smart-delete any records—empty, old, yearly, or full archives—in just a couple of taps.",
+        tip = "Tip: Smart Delete includes a 5-second Undo if you change your mind."
     ),
     TutorialStep(
         icon = Icons.Rounded.Layers,
@@ -82,22 +98,6 @@ private val TutorialSteps = listOf(
         badge = "OPTIONAL FEATURE",
         title = "Live Mode & Dynamic Island",
         body = "Track matches from your notification shade or float a pill near your camera cutout. Dynamic Island is completely optional — skip it anytime!",
-        tip = "Tip: You can toggle or calibrate the pill later in Settings."
-    ),
-    TutorialStep(
-        icon = Icons.Rounded.EmojiEvents,
-        accent = Color(0xFFD97706),
-        badge = "VAULT EXPLORER",
-        title = "Auto Folders & Booyah Log",
-        body = "Every scrim organizes itself into Year / Month / Week / Day folders. Tap the gold Booyahs card to review every #1 win and screenshot.",
-        tip = "Tip: Files stay backed up safely in Documents/FF_Scrim_Log."
-    ),
-    TutorialStep(
-        icon = Icons.Rounded.PictureAsPdf,
-        accent = Color(0xFF00796B),
-        badge = "REPORTS & CLEANUP",
-        title = "Minimal PDFs & Smart Delete",
-        body = "Export clean, unbranded match result PDFs with a single team name and line graph. Use Smart Delete in Settings to clear empty or old scrims fast.",
         tip = "Tip: Replay this tutorial anytime from Settings → Replay Tutorial."
     )
 )

@@ -163,14 +163,14 @@ fun LobbyDetailScreen(
                 }
                 Column(modifier = Modifier.weight(1f).padding(end = 4.dp)) {
                     Text(
-                        lobby.lobbyName,
+                        lobby.displayRecordName,
                         style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
                         color = MaterialTheme.colorScheme.onBackground,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        "${ScoringAndAnalytics.formatShortDate(lobby.dateIso)} • ${lobby.timeLabel} • ${lobby.plannedMatches}M",
+                        "${ScoringAndAnalytics.formatShortDate(lobby.dateIso)} • ${lobby.plannedMatches} Matches",
                         style = MaterialTheme.typography.labelSmall,
                         color = pal.primary,
                         maxLines = 1,
@@ -213,7 +213,7 @@ fun LobbyDetailScreen(
                                 }
                                 val meta = buildList {
                                     if (lobby.organizer.isNotBlank()) add(lobby.organizer)
-                                    if (lobby.slotNumber.isNotBlank()) add("Slot #${lobby.slotNumber}")
+                                    if (lobby.slotNumber.isNotBlank()) add("Room #${lobby.slotNumber}")
                                 }.joinToString(" • ")
                                 if (meta.isNotBlank()) {
                                     Text(meta, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -353,7 +353,7 @@ fun LobbyDetailScreen(
                                         )
                                         .clickable {
                                             if (usedElsewhere) {
-                                                onShowMessage("${swatch.label} is already assigned to another slot today")
+                                                onShowMessage("${swatch.label} is already assigned to another lobby today")
                                             } else {
                                                 onChangeLobbyAccent(key)
                                             }

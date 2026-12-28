@@ -144,9 +144,12 @@ class ScrimRepository(
 
     suspend fun createOrUpdateLobby(lobby: ScrimLobby): ScrimLobby {
         val normalizedTeam = lobby.teamName.trim().ifBlank { _settings.value.defaultTeamName.ifBlank { "My Squad" } }
+        val normalizedTime = lobby.timeLabel.trim().ifBlank { "6:00 PM" }
+        val recordName = ScoringAndAnalytics.formatLobbyRecordName(normalizedTime, lobby.dateIso)
         val normalized = lobby.copy(
-            lobbyName = lobby.lobbyName.trim().ifBlank { "Scrim Lobby ${lobby.timeLabel}" },
+            lobbyName = lobby.lobbyName.trim().ifBlank { recordName },
             teamName = normalizedTeam,
+            timeLabel = normalizedTime,
             updatedAt = System.currentTimeMillis()
         )
         val existing = _lobbies.value.firstOrNull { it.id == normalized.id }
@@ -179,8 +182,14 @@ class ScrimRepository(
         val oldLobby = _lobbies.value.firstOrNull { it.id == lobbyId } ?: return
         if (oldLobby.dateIso == newDateIso) return
         storageManager.deleteLobbyFolder(oldLobby)
-        createOrUpdateLobby(oldLobby.copy(dateIso = newDateIso))
-        _messages.tryEmit("Moved \"${oldLobby.lobbyName}\" to ${ScoringAndAnalytics.formatShortDate(newDateIso)}")
+        val movedLobby = oldLobby.copy(
+            dateIso = newDateIso,
+            lobbyName = if (oldLobby.lobbyName.contains("/")) {
+                ScoringAndAnalytics.formatLobbyRecordName(oldLobby.timeLabel, newDateIso)
+            } else oldLobby.lobbyName
+        )
+        createOrUpdateLobby(movedLobby)
+        _messages.tryEmit("Moved \"${movedLobby.displayRecordName}\" to ${ScoringAndAnalytics.formatShortDate(newDateIso)}")
     }
 
     suspend fun deleteLobby(lobbyId: String) {
@@ -454,15 +463,17 @@ class ScrimRepository(
     }
 
     suspend fun ensureDailySlotLobby(dateIso: String, slot: DailyLobbySlotPreset): ScrimLobby {
+        val recordName = ScoringAndAnalytics.formatLobbyRecordName(slot.timeLabel, dateIso)
         val existing = _lobbies.value.firstOrNull {
             it.dateIso == dateIso && (it.timeLabel.equals(slot.timeLabel, ignoreCase = true) ||
+                it.lobbyName.equals(recordName, ignoreCase = true) ||
                 it.lobbyName.equals(slot.lobbyTitle, ignoreCase = true))
         }
         if (existing != null) return existing
         return createOrUpdateLobby(
             ScrimLobby(
                 dateIso = dateIso,
-                lobbyName = slot.lobbyTitle,
+                lobbyName = recordName,
                 teamName = _settings.value.defaultTeamName.ifBlank { "My Squad" },
                 timeLabel = slot.timeLabel,
                 plannedMatches = slot.matchCount,
@@ -474,8 +485,10 @@ class ScrimRepository(
     suspend fun ensureAllDailySlotsForDate(dateIso: String): Int {
         var created = 0
         _settings.value.dailySlots.filter { it.enabled }.forEach { slot ->
+            val recordName = ScoringAndAnalytics.formatLobbyRecordName(slot.timeLabel, dateIso)
             val exists = _lobbies.value.any {
                 it.dateIso == dateIso && (it.timeLabel.equals(slot.timeLabel, ignoreCase = true) ||
+                    it.lobbyName.equals(recordName, ignoreCase = true) ||
                     it.lobbyName.equals(slot.lobbyTitle, ignoreCase = true))
             }
             if (!exists) {
