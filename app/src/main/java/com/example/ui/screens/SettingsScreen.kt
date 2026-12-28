@@ -94,9 +94,14 @@ import com.example.data.FreeFireDefaults
 import com.example.data.IslandPreset
 import com.example.data.StorageHealth
 import com.example.data.ThemeMode
+import com.example.data.cloud.CloudSyncStatus
 import com.example.live.LiveSessionCoordinator
+import com.example.ui.components.AccountCloudIcons
 import com.example.ui.components.TeamLogoAvatar
 import com.example.ui.components.VaultBackupIcons
+import com.google.firebase.auth.FirebaseUser
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -127,9 +132,15 @@ fun SettingsScreen(
     onReplayTutorial: () -> Unit,
     onTestOverlay: () -> Unit,
     onShowMessage: (String) -> Unit,
+    currentUser: FirebaseUser? = null,
+    cloudSyncStatus: CloudSyncStatus = CloudSyncStatus(),
+    onSyncCloudNow: () -> Unit = {},
+    onPullFromCloud: () -> Unit = {},
+    onSignOut: () -> Unit = {},
     contentPadding: PaddingValues = PaddingValues()
 ) {
     val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
     var teamInput by remember(settings.defaultTeamName) { mutableStateOf(settings.defaultTeamName) }
     var defaultPlayersInput by remember(settings.defaultPlayerNames) {
         mutableStateOf(settings.defaultPlayerNames.joinToString(", "))
@@ -217,6 +228,109 @@ fun SettingsScreen(
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+            }
+        }
+
+        // ---- Cloud Account & Google Drive Sync ----
+        if (currentUser != null) {
+            item {
+                val cloudLastSync = remember(cloudSyncStatus.lastSyncMillis) {
+                    if (cloudSyncStatus.lastSyncMillis <= 0L) "Not synced yet"
+                    else SimpleDateFormat("dd MMM, hh:mm a", Locale.ENGLISH).format(Date(cloudSyncStatus.lastSyncMillis))
+                }
+                SettingsCard(title = "Cloud Account & Drive Sync", icon = AccountCloudIcons.GoogleCloudShield) {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = currentUser.displayName?.takeIf { it.isNotBlank() } ?: "Google Account",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
+                        )
+                        if (!currentUser.email.isNullOrBlank()) {
+                            Text(
+                                text = currentUser.email.orEmpty(),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Text(
+                            text = "ID: ${currentUser.uid.take(12)}… • Cloud: ${cloudSyncStatus.syncedLobbyCount} lobbies • $cloudLastSync",
+                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
+                    SettingSwitchRow("Automatic Cloud Sync", settings.autoCloudSyncEnabled) { v ->
+                        onUpdateSettings { it.copy(autoCloudSyncEnabled = v) }
+                    }
+
+                    if (!cloudSyncStatus.lastError.isNullOrBlank()) {
+                        Text(
+                            text = cloudSyncStatus.lastError,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
+
+                    StorageActionHintRow(
+                        icon = AccountCloudIcons.GoogleCloudShield,
+                        accentColor = Color(0xFF1A73E8),
+                        title = "Copy Account ID",
+                        hint = "Unique Firebase identity linked to your Google account",
+                        buttonLabel = "Copy",
+                        testTag = "settings_copy_uid_button",
+                        onClick = {
+                            clipboard.setText(AnnotatedString(currentUser.uid))
+                            onShowMessage("Copied Account ID")
+                        }
+                    )
+                    StorageActionHintRow(
+                        icon = AccountCloudIcons.AutoSyncOrbit,
+                        accentColor = Color(0xFF0F766E),
+                        title = if (cloudSyncStatus.isSyncing) "Syncing Cloud..." else "Sync Now",
+                        hint = "Two-way sync of lobbies & matches with your Google account",
+                        buttonLabel = "Sync",
+                        testTag = "settings_cloud_sync_now_button",
+                        onClick = onSyncCloudNow
+                    )
+                    StorageActionHintRow(
+                        icon = AccountCloudIcons.CloudRestoreDown,
+                        accentColor = Color(0xFF4F46E5),
+                        title = "Restore from Cloud",
+                        hint = "Pull & merge saved lobbies from your Firebase account",
+                        buttonLabel = "Pull",
+                        testTag = "settings_cloud_pull_button",
+                        onClick = onPullFromCloud
+                    )
+                    StorageActionHintRow(
+                        icon = AccountCloudIcons.DriveFolderLink,
+                        accentColor = Color(0xFFD97706),
+                        title = "Google Drive / Folder",
+                        hint = "Choose Google Drive or local folder (${storageHealth.displayPath})",
+                        buttonLabel = "Drive",
+                        testTag = "settings_drive_folder_button",
+                        onClick = { folderPicker.launch(null) }
+                    )
+                    StorageActionHintRow(
+                        icon = AccountCloudIcons.CloudUploadZip,
+                        accentColor = Color(0xFF0284C7),
+                        title = "Backup .ZIP to Drive",
+                        hint = "Export full archive with screenshots to save in Google Drive",
+                        buttonLabel = "Upload",
+                        testTag = "settings_drive_upload_zip_button",
+                        onClick = onExportBackupZip
+                    )
+                    StorageActionHintRow(
+                        icon = AccountCloudIcons.AccountSwitchExit,
+                        accentColor = MaterialTheme.colorScheme.error,
+                        title = "Sign Out",
+                        hint = "Switch or disconnect your signed-in Google account",
+                        buttonLabel = "Exit",
+                        testTag = "settings_sign_out_button",
+                        isDestructive = true,
+                        onClick = onSignOut
+                    )
+                }
             }
         }
 

@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -62,15 +63,19 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil.compose.rememberAsyncImagePainter
 import com.example.data.AppSettings
 import com.example.data.DailyLobbySlotPreset
 import com.example.data.LiveSessionState
+import com.example.data.cloud.CloudSyncStatus
+import com.google.firebase.auth.FirebaseUser
 import com.example.data.ScoringAndAnalytics
 import com.example.data.ScrimLobby
 import com.example.ui.components.EmptyVaultState
@@ -106,6 +111,9 @@ fun HomeCalendarScreen(
     onLoadAllSlotsForDate: (String) -> Unit,
     onOpenSearch: () -> Unit,
     onStopLive: () -> Unit,
+    currentUser: FirebaseUser? = null,
+    cloudSyncStatus: CloudSyncStatus = CloudSyncStatus(),
+    onOpenAccount: () -> Unit = {},
     contentPadding: PaddingValues = PaddingValues()
 ) {
     val scope = rememberCoroutineScope()
@@ -230,23 +238,61 @@ fun HomeCalendarScreen(
                         modifier = Modifier.testTag("home_search_button")
                     ) { Icon(Icons.Rounded.Search, contentDescription = "Search scrims") }
                 }
-                Surface(
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.primaryContainer
-                ) {
-                    IconButton(
-                        onClick = {
-                            onSelectDate(today.format(DateTimeFormatter.ISO_LOCAL_DATE))
-                            jumpToMonth(YearMonth.from(today))
-                        },
-                        modifier = Modifier.testTag("home_today_button")
+                val avatarInitial = remember(currentUser?.displayName, currentUser?.email) {
+                    val base = currentUser?.displayName?.takeIf { it.isNotBlank() }
+                        ?: currentUser?.email?.takeIf { it.isNotBlank() }
+                        ?: "A"
+                    base.trim().take(1).uppercase(Locale.ENGLISH)
+                }
+                val syncDotColor = when {
+                    cloudSyncStatus.isSyncing -> Color(0xFF1A73E8)
+                    cloudSyncStatus.lastError != null -> MaterialTheme.colorScheme.error
+                    currentUser != null -> Color(0xFF16A34A)
+                    else -> MaterialTheme.colorScheme.outline
+                }
+                Box(modifier = Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        modifier = Modifier
+                            .size(42.dp)
+                            .clip(CircleShape)
+                            .border(
+                                width = 1.5.dp,
+                                color = syncDotColor.copy(alpha = 0.7f),
+                                shape = CircleShape
+                            )
+                            .clickable(onClick = onOpenAccount)
+                            .testTag("home_account_button")
                     ) {
-                        Icon(
-                            Icons.Rounded.Today,
-                            contentDescription = "Jump to today",
-                            tint = MaterialTheme.colorScheme.onPrimaryContainer
-                        )
+                        Box(contentAlignment = Alignment.Center) {
+                            if (currentUser?.photoUrl != null) {
+                                Image(
+                                    painter = rememberAsyncImagePainter(currentUser.photoUrl),
+                                    contentDescription = "Open account and cloud sync",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize().clip(CircleShape)
+                                )
+                            } else {
+                                Text(
+                                    text = avatarInitial,
+                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                            }
+                        }
                     }
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(end = 3.dp, bottom = 3.dp)
+                            .size(12.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.background)
+                            .padding(2.dp)
+                            .clip(CircleShape)
+                            .background(syncDotColor)
+                    )
                 }
             }
         }
@@ -342,7 +388,22 @@ fun HomeCalendarScreen(
                                 Spacer(Modifier.width(6.dp))
                                 Text(text = headerLabel, style = MaterialTheme.typography.titleMedium)
                             }
-                            Row {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                TextButton(
+                                    onClick = {
+                                        onSelectDate(today.format(DateTimeFormatter.ISO_LOCAL_DATE))
+                                        jumpToMonth(YearMonth.from(today))
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                    modifier = Modifier.testTag("home_today_button")
+                                ) {
+                                    Text(
+                                        "Today",
+                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
                                 IconButton(
                                     onClick = ::stepPrev,
                                     modifier = Modifier.testTag("calendar_prev_button")

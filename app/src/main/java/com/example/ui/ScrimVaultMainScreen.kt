@@ -1,6 +1,7 @@
 package com.example.ui
 
 import android.Manifest
+import android.content.Intent
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import android.app.Activity
@@ -65,10 +66,13 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.runtime.DisposableEffect
 import com.example.data.PdfScope
 import com.example.data.ScrimLobby
 import com.example.data.ScrimMatch
 import com.example.data.ScrimRepository
+import com.example.data.cloud.CloudSyncManager
+import com.google.firebase.auth.FirebaseUser
 import com.example.export.ExcelExporter
 import com.example.export.PdfReportGenerator
 import com.example.export.ResultCardGenerator
@@ -78,13 +82,13 @@ import com.example.ui.components.FfScrimLogLoader
 import com.example.ui.components.TutorialOverlayDialog
 import com.example.ui.components.WelcomeSplashOverlay
 import com.example.ui.components.motionBlur
-import com.example.ui.theme.resolveLobbyAccentKey
 import com.example.ui.screens.AnalyticsScreen
 import com.example.ui.screens.HomeCalendarScreen
 import com.example.ui.screens.LobbyDetailScreen
 import com.example.ui.screens.OnboardingScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.VaultFoldersScreen
+import com.example.ui.sheets.AccountSheet
 import com.example.ui.sheets.BatchScreenshotImportSheet
 import com.example.ui.sheets.GlobalSearchSheet
 import com.example.ui.sheets.LobbyEditorSheet
@@ -115,8 +119,11 @@ private data class PdfStudioRequest(
 @Composable
 fun ScrimVaultMainScreen(
     repository: ScrimRepository,
+    cloudSyncManager: CloudSyncManager,
+    currentUser: FirebaseUser,
     deepLinkLobbyId: String? = null,
-    onConsumeDeepLink: () -> Unit = {}
+    onConsumeDeepLink: () -> Unit = {},
+    onSignOut: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val haptics = LocalHapticFeedback.current
@@ -128,6 +135,7 @@ fun ScrimVaultMainScreen(
     val lobbies by repository.lobbies.collectAsStateWithLifecycle()
     val storageHealth by repository.storageHealth.collectAsStateWithLifecycle()
     val liveSession by repository.liveSession.collectAsStateWithLifecycle()
+    val cloudSyncStatus by cloudSyncManager.status.collectAsStateWithLifecycle()
 
     var currentTab by remember { mutableStateOf(ScrimTab.HOME) }
     var selectedDateIso by remember { mutableStateOf(LocalDate.now().toString()) }
@@ -149,10 +157,66 @@ fun ScrimVaultMainScreen(
     var showBatchScanLobbyId by remember { mutableStateOf<String?>(null) }
     var showSmartDeleteSheet by remember { mutableStateOf(false) }
     var showTutorialReplay by remember { mutableStateOf(false) }
+    var showAccountSheet by remember { mutableStateOf(false) }
 
     val notifPermLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { }
+
+    val accountDriveFolderPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { uri ->
+        if (uri != null) {
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                )
+            }
+            scope.launch { repository.connectSafFolder(uri) }
+        }
+    }
+
+    // Wire automatic Firestore cloud sync hooks on local changes
+    DisposableEffect(currentUser.uid, repository) {
+        val uid = currentUser.uid
+        repository.onLobbyMutated = { lobby ->
+            if (repository.settings.value.autoCloudSyncEnabled) {
+                scope.launch { cloudSyncManager.upsertLobby(uid, lobby) }
+            }
+        }
+        repository.onLobbyDeleted = { lobbyId ->
+            if (repository.settings.value.autoCloudSyncEnabled) {
+                scope.launch { cloudSyncManager.deleteLobby(uid, lobbyId) }
+            }
+        }
+        repository.onSettingsMutated = { updatedSettings ->
+            if (updatedSettings.autoCloudSyncEnabled) {
+                scope.launch { cloudSyncManager.syncUserProfile(currentUser, updatedSettings) }
+            }
+        }
+        onDispose {
+            repository.onLobbyMutated = null
+            repository.onLobbyDeleted = null
+            repository.onSettingsMutated = null
+        }
+    }
+
+    // Initial two-way sync + real-time listener for this authenticated user
+    LaunchedEffect(currentUser.uid, initialized) {
+        if (!initialized) return@LaunchedEffect
+        if (repository.settings.value.autoCloudSyncEnabled) {
+            cloudSyncManager.performFullSync(
+                user = currentUser,
+                settings = repository.settings.value,
+                localLobbies = repository.lobbies.value,
+                onMergeCloudLobbies = { cloudList -> repository.mergeCloudLobbies(cloudList) }
+            )
+        }
+        cloudSyncManager.observeCloudLobbies(currentUser.uid).collect { cloudList ->
+            repository.mergeCloudLobbies(cloudList)
+        }
+    }
 
     // Handle deep link from live notification or Dynamic Island
     LaunchedEffect(deepLinkLobbyId, lobbies) {
@@ -212,7 +276,7 @@ fun ScrimVaultMainScreen(
     }
 
     val showTutorialDialog = (settings.onboardingCompleted && !settings.tutorialSeen) || showTutorialReplay
-    val anyOverlayOpen = showSplash || showExitDialog || showCreateLobbySheet || showQuickLogChooser || showMatchSheet || showSearchSheet || pdfRequest != null || showBatchScanLobbyId != null || showSmartDeleteSheet || showTutorialDialog
+    val anyOverlayOpen = showSplash || showExitDialog || showCreateLobbySheet || showQuickLogChooser || showMatchSheet || showSearchSheet || showAccountSheet || pdfRequest != null || showBatchScanLobbyId != null || showSmartDeleteSheet || showTutorialDialog
     val bgBlurPx by animateFloatAsState(
         targetValue = if (anyOverlayOpen) 16f else 0f,
         animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
@@ -274,16 +338,10 @@ fun ScrimVaultMainScreen(
     ) { activeDetailId ->
         val detailLobby = activeDetailId?.let { id -> lobbies.firstOrNull { it.id == id } }
         if (detailLobby != null) {
-            val usedColors = remember(lobbies, detailLobby.id, detailLobby.dateIso) {
-                lobbies.filter { it.id != detailLobby.id && it.dateIso == detailLobby.dateIso }
-                    .map { resolveLobbyAccentKey(it.lobbyAccentKey, it.timeLabel) }
-                    .toSet()
-            }
             LobbyDetailScreen(
                 lobby = detailLobby,
                 settings = settings,
                 isLiveActive = liveSession.activeLobbyId == detailLobby.id,
-                usedColorsByOtherLobbies = usedColors,
                 onBack = { openedLobbyId = null },
                 onEditLobby = {
                     lobbySheetTarget = detailLobby
@@ -473,6 +531,9 @@ fun ScrimVaultMainScreen(
                                     },
                                     onOpenSearch = { showSearchSheet = true },
                                     onStopLive = { LiveSessionCoordinator.stopAll(context) },
+                                    currentUser = currentUser,
+                                    cloudSyncStatus = cloudSyncStatus,
+                                    onOpenAccount = { showAccountSheet = true },
                                     contentPadding = innerPadding
                                 )
                                 ScrimTab.VAULT -> VaultFoldersScreen(
@@ -602,6 +663,32 @@ fun ScrimVaultMainScreen(
                                         }
                                     },
                                     onShowMessage = ::showToast,
+                                    currentUser = currentUser,
+                                    cloudSyncStatus = cloudSyncStatus,
+                                    onSyncCloudNow = {
+                                        scope.launch {
+                                            val res = cloudSyncManager.performFullSync(
+                                                user = currentUser,
+                                                settings = settings,
+                                                localLobbies = lobbies,
+                                                onMergeCloudLobbies = { list -> repository.mergeCloudLobbies(list) }
+                                            )
+                                            res.onSuccess { showToast(it) }
+                                                .onFailure { showToast(it.localizedMessage ?: "Cloud sync failed") }
+                                        }
+                                    },
+                                    onPullFromCloud = {
+                                        scope.launch {
+                                            val res = cloudSyncManager.pullAllCloudLobbies(currentUser.uid)
+                                            res.onSuccess { list ->
+                                                val merged = repository.mergeCloudLobbies(list)
+                                                showToast("Restored $merged lobbies from cloud (${list.size} total)")
+                                            }.onFailure {
+                                                showToast(it.localizedMessage ?: "Cloud restore failed")
+                                            }
+                                        }
+                                    },
+                                    onSignOut = onSignOut,
                                     contentPadding = innerPadding
                                 )
                             }
@@ -734,6 +821,64 @@ fun ScrimVaultMainScreen(
             lobbies = lobbies,
             onOpenLobby = { openedLobbyId = it },
             onDismiss = { showSearchSheet = false }
+        )
+    }
+
+    if (showAccountSheet) {
+        AccountSheet(
+            user = currentUser,
+            syncStatus = cloudSyncStatus,
+            autoSyncEnabled = settings.autoCloudSyncEnabled,
+            driveFolderDisplay = storageHealth.displayPath,
+            localLobbyCount = lobbies.size,
+            onToggleAutoSync = { enabled ->
+                scope.launch {
+                    repository.updateSettings { it.copy(autoCloudSyncEnabled = enabled) }
+                    if (enabled) {
+                        cloudSyncManager.performFullSync(
+                            user = currentUser,
+                            settings = repository.settings.value,
+                            localLobbies = repository.lobbies.value,
+                            onMergeCloudLobbies = { list -> repository.mergeCloudLobbies(list) }
+                        )
+                    }
+                }
+            },
+            onSyncNow = {
+                scope.launch {
+                    val res = cloudSyncManager.performFullSync(
+                        user = currentUser,
+                        settings = settings,
+                        localLobbies = lobbies,
+                        onMergeCloudLobbies = { list -> repository.mergeCloudLobbies(list) }
+                    )
+                    res.onSuccess { showToast(it) }
+                        .onFailure { showToast(it.localizedMessage ?: "Cloud sync failed") }
+                }
+            },
+            onPullFromCloud = {
+                scope.launch {
+                    val res = cloudSyncManager.pullAllCloudLobbies(currentUser.uid)
+                    res.onSuccess { list ->
+                        val merged = repository.mergeCloudLobbies(list)
+                        showToast("Restored $merged lobbies from cloud (${list.size} total)")
+                    }.onFailure {
+                        showToast(it.localizedMessage ?: "Cloud restore failed")
+                    }
+                }
+            },
+            onPickDriveFolder = {
+                accountDriveFolderPicker.launch(null)
+            },
+            onUploadZipBackup = {
+                scope.launch {
+                    val f = repository.exportBackupZipFile()
+                    ResultCardGenerator.shareFile(context, f, "application/zip", "Save ZIP Backup to Google Drive")
+                }
+            },
+            onSignOut = onSignOut,
+            onShowMessage = ::showToast,
+            onDismiss = { showAccountSheet = false }
         )
     }
 

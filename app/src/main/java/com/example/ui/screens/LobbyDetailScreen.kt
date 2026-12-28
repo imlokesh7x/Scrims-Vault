@@ -88,7 +88,6 @@ import com.example.ui.components.FullScreenImageLightbox
 import com.example.ui.components.MapChipBadge
 import com.example.ui.components.PerformanceRingGauge
 import com.example.ui.components.PodiumStandingBadge
-import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -449,7 +448,7 @@ fun LobbyDetailScreen(
                             }
                         }
 
-                        // Unique per-lobby frame color picker (no duplicate AUTO swatch!)
+                        // All frame colors are freely unlocked on every lobby
                         val activeColorKey = resolveLobbyAccentKey(lobby.lobbyAccentKey, lobby.timeLabel)
                         Row(
                             modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
@@ -460,38 +459,27 @@ fun LobbyDetailScreen(
                             LobbyFrameColorKeys.forEach { key ->
                                 val swatch = lobbyAccentPalette(key, lobby.timeLabel)
                                 val selected = activeColorKey == key
-                                val usedElsewhere = !selected && usedColorsByOtherLobbies.contains(key)
                                 Box(
                                     modifier = Modifier
                                         .size(30.dp)
                                         .clip(CircleShape)
-                                        .background(if (usedElsewhere) swatch.primary.copy(alpha = 0.35f) else swatch.primary)
+                                        .background(swatch.primary)
                                         .then(
                                             if (selected) Modifier.border(2.5.dp, MaterialTheme.colorScheme.onSurface, CircleShape)
-                                            else if (usedElsewhere) Modifier.border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape)
                                             else Modifier
                                         )
                                         .clickable {
-                                            if (usedElsewhere) {
-                                                onShowMessage("${swatch.label} is already assigned to another lobby today")
-                                            } else {
-                                                onChangeLobbyAccent(key)
-                                            }
-                                        },
+                                            onChangeLobbyAccent(key)
+                                        }
+                                        .testTag("frame_color_${key.lowercase()}"),
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    when {
-                                        selected -> Icon(
+                                    if (selected) {
+                                        Icon(
                                             Icons.Rounded.CheckCircle,
                                             contentDescription = "${swatch.label} selected",
                                             tint = Color.White,
                                             modifier = Modifier.size(16.dp)
-                                        )
-                                        usedElsewhere -> Icon(
-                                            Icons.Rounded.Lock,
-                                            contentDescription = "${swatch.label} in use",
-                                            tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f),
-                                            modifier = Modifier.size(13.dp)
                                         )
                                     }
                                 }

@@ -1,0 +1,152 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    function isValidStringList(list, maxItems) {
+      return list is list &&
+             list.size() <= maxItems &&
+             (list.size() == 0 || list[0] is string);
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.userId is string &&
+             data.userId == userId &&
+             data.displayName is string &&
+             data.displayName.size() <= 120 &&
+             (!('email' in data) || (data.email is string && data.email.size() <= 200)) &&
+             (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 600)) &&
+             (!('defaultTeamName' in data) || (data.defaultTeamName is string && data.defaultTeamName.size() <= 100)) &&
+             (!('defaultPlayerNames' in data) || isValidStringList(data.defaultPlayerNames, 8)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidCloudLobby(data, userId) {
+      return data.userId is string &&
+             data.userId == userId &&
+             data.dateIso is string &&
+             data.dateIso.size() >= 1 && data.dateIso.size() <= 20 &&
+             data.lobbyName is string &&
+             data.lobbyName.size() >= 1 && data.lobbyName.size() <= 120 &&
+             data.teamName is string &&
+             data.teamName.size() >= 1 && data.teamName.size() <= 100 &&
+             (!('playerNames' in data) || isValidStringList(data.playerNames, 8)) &&
+             (!('organizer' in data) || (data.organizer is string && data.organizer.size() <= 120)) &&
+             (!('slotNumber' in data) || (data.slotNumber is string && data.slotNumber.size() <= 40)) &&
+             data.timeLabel is string &&
+             data.timeLabel.size() >= 1 && data.timeLabel.size() <= 40 &&
+             data.plannedMatches is int &&
+             data.plannedMatches >= 1 && data.plannedMatches <= 20 &&
+             data.lobbyAccentKey is string &&
+             data.lobbyAccentKey.size() >= 1 && data.lobbyAccentKey.size() <= 30 &&
+             (!('overallStanding' in data) || (data.overallStanding is int && data.overallStanding >= 1 && data.overallStanding <= 12)) &&
+             data.clientCreatedAt is int &&
+             data.clientCreatedAt >= 0 &&
+             data.clientUpdatedAt is int &&
+             data.clientUpdatedAt >= 0 &&
+             data.matches is list &&
+             data.matches.size() <= 30 &&
+             (data.matches.size() == 0 || data.matches[0] is map) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    // Owner-only user profile (contains PII like email)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+
+      allow create: if isValidId(userId) &&
+                       isOwner(userId) &&
+                       incoming().keys().hasAll(['userId', 'displayName', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'displayName', 'email', 'photoUrl',
+                         'defaultTeamName', 'defaultPlayerNames',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidUserProfile(incoming(), userId);
+
+      allow update: if isValidId(userId) &&
+                       isOwner(userId) &&
+                       isValidUserProfile(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'displayName', 'email', 'photoUrl',
+                         'defaultTeamName', 'defaultPlayerNames',
+                         'updatedAt'
+                       ]);
+
+      allow delete: if isValidId(userId) && isOwner(userId);
+
+      // Owner-only synced lobbies subcollection
+      match /lobbies/{lobbyId} {
+        allow get: if isValidId(userId) && isValidId(lobbyId) && isOwner(userId);
+        allow list: if isOwner(userId);
+
+        allow create: if isValidId(userId) &&
+                         isValidId(lobbyId) &&
+                         isOwner(userId) &&
+                         incoming().keys().hasAll([
+                           'userId', 'dateIso', 'lobbyName', 'teamName',
+                           'timeLabel', 'plannedMatches', 'lobbyAccentKey',
+                           'clientCreatedAt', 'clientUpdatedAt', 'matches',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'dateIso', 'lobbyName', 'teamName',
+                           'playerNames', 'organizer', 'slotNumber',
+                           'timeLabel', 'plannedMatches', 'lobbyAccentKey',
+                           'overallStanding', 'clientCreatedAt', 'clientUpdatedAt',
+                           'matches', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidCloudLobby(incoming(), userId);
+
+        allow update: if isValidId(userId) &&
+                         isValidId(lobbyId) &&
+                         isOwner(userId) &&
+                         isValidCloudLobby(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'dateIso', 'lobbyName', 'teamName',
+                           'playerNames', 'organizer', 'slotNumber',
+                           'timeLabel', 'plannedMatches', 'lobbyAccentKey',
+                           'overallStanding', 'clientCreatedAt', 'clientUpdatedAt',
+                           'matches', 'updatedAt'
+                         ]);
+
+        allow delete: if isValidId(userId) && isValidId(lobbyId) && isOwner(userId);
+      }
+    }
+  }
+}

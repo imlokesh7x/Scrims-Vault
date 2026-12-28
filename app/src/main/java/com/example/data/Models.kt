@@ -210,6 +210,7 @@ data class AppSettings(
     val storageTreeUri: String? = null,
     val storageDisplayPath: String = "Internal Storage/Documents/FF_Scrim_Log",
     val lastAutoSaveMillis: Long = 0L,
+    val autoCloudSyncEnabled: Boolean = true,
     val notificationSettings: NotificationSettings = NotificationSettings(),
     val islandSettings: DynamicIslandSettings = DynamicIslandSettings()
 ) {

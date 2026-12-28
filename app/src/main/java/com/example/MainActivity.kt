@@ -8,14 +8,24 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.cloud.GoogleAuthHelper
 import com.example.live.LiveSessionCoordinator
 import com.example.ui.ScrimVaultMainScreen
+import com.example.ui.screens.AuthGateScreen
 import com.example.ui.theme.ScrimVaultTheme
+import com.google.firebase.Firebase
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.auth
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
 
@@ -29,6 +39,19 @@ class MainActivity : ComponentActivity() {
         val app = application as ScrimVaultApp
         setContent {
             val settings by app.repository.settings.collectAsStateWithLifecycle()
+            val scope = rememberCoroutineScope()
+            var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
+
+            DisposableEffect(Unit) {
+                val listener = FirebaseAuth.AuthStateListener { auth ->
+                    currentUser = auth.currentUser
+                }
+                Firebase.auth.addAuthStateListener(listener)
+                onDispose {
+                    Firebase.auth.removeAuthStateListener(listener)
+                }
+            }
+
             ScrimVaultTheme(
                 themeMode = settings.themeMode,
                 accentPreset = settings.accentPreset
@@ -38,11 +61,35 @@ class MainActivity : ComponentActivity() {
                     color = MaterialTheme.colorScheme.background,
                     contentColor = MaterialTheme.colorScheme.onBackground
                 ) {
-                    ScrimVaultMainScreen(
-                        repository = app.repository,
-                        deepLinkLobbyId = deepLinkLobbyId,
-                        onConsumeDeepLink = { deepLinkLobbyId = null }
-                    )
+                    val user = currentUser
+                    if (user == null) {
+                        AuthGateScreen(
+                            onSignedIn = { signedInUser ->
+                                currentUser = signedInUser
+                            }
+                        )
+                    } else {
+                        key(user.uid) {
+                            ScrimVaultMainScreen(
+                                repository = app.repository,
+                                cloudSyncManager = app.cloudSyncManager,
+                                currentUser = user,
+                                deepLinkLobbyId = deepLinkLobbyId,
+                                onConsumeDeepLink = { deepLinkLobbyId = null },
+                                onSignOut = {
+                                    scope.launch {
+                                        GoogleAuthHelper.signOut(this@MainActivity) {
+                                            app.repository.onLobbyMutated = null
+                                            app.repository.onLobbyDeleted = null
+                                            app.repository.onSettingsMutated = null
+                                            app.cloudSyncManager.clearStatusOnSignOut()
+                                        }
+                                        currentUser = null
+                                    }
+                                }
+                            )
+                        }
+                    }
                 }
             }
         }

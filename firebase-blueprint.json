@@ -1,0 +1,143 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user account metadata and default squad settings scoped to their Firebase UID.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID matching the document path."
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Google account display name."
+        },
+        "email": {
+          "type": "string",
+          "description": "Optional Google account email (owner-only)."
+        },
+        "photoUrl": {
+          "type": "string",
+          "description": "Optional profile photo URL."
+        },
+        "defaultTeamName": {
+          "type": "string",
+          "description": "Optional default squad name."
+        },
+        "defaultPlayerNames": {
+          "type": "array",
+          "description": "Optional bounded list of up to 8 default player names."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp() on creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp() on create/update."
+        }
+      },
+      "required": ["userId", "displayName", "createdAt", "updatedAt"]
+    },
+    "CloudLobby": {
+      "title": "CloudLobby",
+      "description": "A single FF ScrimLog lobby record and its embedded match breakdown (excluding binary screenshots).",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID."
+        },
+        "dateIso": {
+          "type": "string",
+          "description": "ISO date YYYY-MM-DD."
+        },
+        "lobbyName": {
+          "type": "string",
+          "description": "Formatted lobby record name (e.g. 3:00 PM/27 DEC)."
+        },
+        "teamName": {
+          "type": "string",
+          "description": "Squad name for this lobby."
+        },
+        "playerNames": {
+          "type": "array",
+          "description": "Bounded list of up to 8 player names."
+        },
+        "organizer": {
+          "type": "string",
+          "description": "Optional organizer or room group name."
+        },
+        "slotNumber": {
+          "type": "string",
+          "description": "Optional room slot number."
+        },
+        "timeLabel": {
+          "type": "string",
+          "description": "Timing label (e.g. 3:00 PM)."
+        },
+        "plannedMatches": {
+          "type": "integer",
+          "description": "Planned match count for the lobby (1..20)."
+        },
+        "lobbyAccentKey": {
+          "type": "string",
+          "description": "Frame color key."
+        },
+        "overallStanding": {
+          "type": "integer",
+          "description": "Optional final standing (1..12)."
+        },
+        "clientCreatedAt": {
+          "type": "integer",
+          "description": "Original client creation epoch millis."
+        },
+        "clientUpdatedAt": {
+          "type": "integer",
+          "description": "Latest client edit epoch millis for conflict resolution."
+        },
+        "matches": {
+          "type": "array",
+          "description": "Bounded list of up to 30 match result maps (no binary screenshots)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp() on creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp() on create/update."
+        }
+      },
+      "required": [
+        "userId",
+        "dateIso",
+        "lobbyName",
+        "teamName",
+        "timeLabel",
+        "plannedMatches",
+        "lobbyAccentKey",
+        "clientCreatedAt",
+        "clientUpdatedAt",
+        "matches",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Owner-only Google account profile and default squad sync metadata."
+    },
+    "/users/{userId}/lobbies/{lobbyId}": {
+      "schema": { "$ref": "#/entities/CloudLobby" },
+      "description": "Owner-only synced scrim lobbies and match results."
+    }
+  }
+}

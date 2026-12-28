@@ -53,6 +53,10 @@ class ScrimRepository(
     private val _initialized = MutableStateFlow(false)
     val initialized: StateFlow<Boolean> = _initialized.asStateFlow()
 
+    var onLobbyMutated: ((ScrimLobby) -> Unit)? = null
+    var onLobbyDeleted: ((String) -> Unit)? = null
+    var onSettingsMutated: ((AppSettings) -> Unit)? = null
+
     init {
         scope.launch {
             loadInitialState()
@@ -87,6 +91,7 @@ class ScrimRepository(
         }
         _storageHealth.value = storageManager.computeStorageHealth(_settings.value)
         syncLiveSessionFromLobby()
+        onSettingsMutated?.invoke(_settings.value)
     }
 
     /** Updates Dynamic Island config in-memory immediately (60fps slider drag, zero disk storm). */
@@ -186,6 +191,7 @@ class ScrimRepository(
         }
         _storageHealth.value = storageManager.computeStorageHealth(_settings.value)
         syncLiveSessionFromLobby()
+        onLobbyMutated?.invoke(normalized)
         return normalized
     }
 
@@ -214,6 +220,7 @@ class ScrimRepository(
             stopLiveSession()
         }
         _storageHealth.value = storageManager.computeStorageHealth(_settings.value)
+        onLobbyDeleted?.invoke(lobbyId)
         _undoEvents.tryEmit(
             UndoEvent(message = "Deleted \"${target.lobbyName}\"") {
                 createOrUpdateLobby(target)
@@ -236,6 +243,7 @@ class ScrimRepository(
             stopLiveSession()
         }
         _storageHealth.value = storageManager.computeStorageHealth(_settings.value)
+        targets.forEach { onLobbyDeleted?.invoke(it.id) }
         _undoEvents.tryEmit(
             UndoEvent(message = "Removed ${targets.size} $label") {
                 val restored = (targets + _lobbies.value)
@@ -245,7 +253,10 @@ class ScrimRepository(
                 database.lobbyCacheDao().upsertAll(
                     targets.map { LobbyCacheEntity(it.id, it.dateIso, it.updatedAt, storageManager.toJson(it)) }
                 )
-                targets.forEach { storageManager.persistLobby(it, _settings.value) }
+                targets.forEach {
+                    storageManager.persistLobby(it, _settings.value)
+                    onLobbyMutated?.invoke(it)
+                }
                 storageManager.syncMasterIndexAndSettings(restored, _settings.value)
                 _storageHealth.value = storageManager.computeStorageHealth(_settings.value)
                 syncLiveSessionFromLobby()
@@ -470,7 +481,60 @@ class ScrimRepository(
         storageManager.syncMasterIndexAndSettings(nextLobbies, _settings.value)
         _storageHealth.value = storageManager.computeStorageHealth(_settings.value)
         syncLiveSessionFromLobby()
+        nextLobbies.forEach { onLobbyMutated?.invoke(it) }
         return addedCount
+    }
+
+    /**
+     * Merges incoming Firestore lobbies into local Room/storage without triggering re-uploads
+     * and preserving local screenshot paths when match IDs match.
+     */
+    suspend fun mergeCloudLobbies(cloudLobbies: List<ScrimLobby>): Int {
+        if (cloudLobbies.isEmpty()) return 0
+        val currentMap = _lobbies.value.associateBy { it.id }.toMutableMap()
+        var mergedCount = 0
+        val changed = mutableListOf<ScrimLobby>()
+
+        for (remote in cloudLobbies) {
+            val local = currentMap[remote.id]
+            if (local == null) {
+                currentMap[remote.id] = remote
+                changed.add(remote)
+                mergedCount++
+            } else if (remote.updatedAt > local.updatedAt) {
+                val localShotsById = local.matches.associateBy { it.id }
+                val localShotsByNum = local.matches.associateBy { it.matchNumber }
+                val mergedMatches = remote.matches.map { rm ->
+                    val lm = localShotsById[rm.id] ?: localShotsByNum[rm.matchNumber]
+                    if (lm != null && rm.screenshotLocalPath == null) {
+                        rm.copy(
+                            screenshotLocalPath = lm.screenshotLocalPath,
+                            screenshotFileName = rm.screenshotFileName ?: lm.screenshotFileName
+                        )
+                    } else {
+                        rm
+                    }
+                }
+                val merged = remote.copy(matches = mergedMatches)
+                currentMap[remote.id] = merged
+                changed.add(merged)
+                mergedCount++
+            }
+        }
+
+        if (changed.isEmpty()) return 0
+
+        val nextList = currentMap.values
+            .sortedWith(compareByDescending<ScrimLobby> { it.dateIso }.thenByDescending { it.createdAt })
+        _lobbies.value = nextList
+        database.lobbyCacheDao().upsertAll(
+            changed.map { LobbyCacheEntity(it.id, it.dateIso, it.updatedAt, storageManager.toJson(it)) }
+        )
+        changed.forEach { storageManager.persistLobby(it, _settings.value) }
+        storageManager.syncMasterIndexAndSettings(nextList, _settings.value)
+        _storageHealth.value = storageManager.computeStorageHealth(_settings.value)
+        syncLiveSessionFromLobby()
+        return mergedCount
     }
 
     /**
