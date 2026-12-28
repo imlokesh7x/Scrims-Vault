@@ -17,14 +17,13 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.cloud.FirebaseSafety
 import com.example.data.cloud.GoogleAuthHelper
 import com.example.live.LiveSessionCoordinator
 import com.example.ui.ScrimVaultMainScreen
 import com.example.ui.screens.AuthGateScreen
 import com.example.ui.theme.ScrimVaultTheme
-import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
-import com.google.firebase.auth.auth
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -37,18 +36,24 @@ class MainActivity : ComponentActivity() {
         deepLinkLobbyId = intent?.getStringExtra(LiveSessionCoordinator.EXTRA_LOBBY_ID)
 
         val app = application as ScrimVaultApp
+        val firebaseAuth = FirebaseSafety.safeAuth(this)
+
         setContent {
             val settings by app.repository.settings.collectAsStateWithLifecycle()
             val scope = rememberCoroutineScope()
-            var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
+            var currentUser by remember { mutableStateOf(firebaseAuth?.currentUser) }
 
-            DisposableEffect(Unit) {
-                val listener = FirebaseAuth.AuthStateListener { auth ->
-                    currentUser = auth.currentUser
-                }
-                Firebase.auth.addAuthStateListener(listener)
-                onDispose {
-                    Firebase.auth.removeAuthStateListener(listener)
+            DisposableEffect(firebaseAuth) {
+                if (firebaseAuth == null) {
+                    onDispose { }
+                } else {
+                    val listener = FirebaseAuth.AuthStateListener { auth ->
+                        currentUser = auth.currentUser
+                    }
+                    firebaseAuth.addAuthStateListener(listener)
+                    onDispose {
+                        firebaseAuth.removeAuthStateListener(listener)
+                    }
                 }
             }
 
@@ -62,7 +67,17 @@ class MainActivity : ComponentActivity() {
                     contentColor = MaterialTheme.colorScheme.onBackground
                 ) {
                     val user = currentUser
-                    if (user == null) {
+                    if (firebaseAuth == null) {
+                        // Graceful local-only fallback when Firebase isn't configured in this APK build
+                        ScrimVaultMainScreen(
+                            repository = app.repository,
+                            cloudSyncManager = app.cloudSyncManager,
+                            currentUser = null,
+                            deepLinkLobbyId = deepLinkLobbyId,
+                            onConsumeDeepLink = { deepLinkLobbyId = null },
+                            onSignOut = {}
+                        )
+                    } else if (user == null) {
                         AuthGateScreen(
                             onSignedIn = { signedInUser ->
                                 currentUser = signedInUser

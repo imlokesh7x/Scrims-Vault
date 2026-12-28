@@ -35,8 +35,16 @@ data class CloudSyncStatus(
 
 class CloudSyncManager(context: Context) {
 
-    private val databaseId: String = context.getString(R.string.firestore_database_id)
-    private val firestore: FirebaseFirestore = FirebaseFirestore.getInstance(databaseId)
+    private val appContext: Context = context.applicationContext ?: context
+    private val databaseId: String = runCatching {
+        appContext.getString(R.string.firestore_database_id)
+    }.getOrDefault("")
+
+    private val firestore: FirebaseFirestore?
+        get() = if (databaseId.isBlank()) null else FirebaseSafety.safeFirestore(appContext, databaseId)
+
+    val isAvailable: Boolean
+        get() = firestore != null
 
     private val _status = MutableStateFlow(CloudSyncStatus())
     val status: StateFlow<CloudSyncStatus> = _status.asStateFlow()
@@ -52,9 +60,22 @@ class CloudSyncManager(context: Context) {
         }
     }
 
-    private fun userDocRef(uid: String) = firestore.collection("users").document(uid)
+    private fun requireFirestore(): FirebaseFirestore? {
+        val db = firestore
+        if (db == null) {
+            _status.update {
+                it.copy(
+                    isConnected = false,
+                    lastError = "Cloud sync unavailable in this build (local storage active)."
+                )
+            }
+        }
+        return db
+    }
 
-    private fun lobbiesColRef(uid: String) = userDocRef(uid).collection("lobbies")
+    private fun userDocRef(db: FirebaseFirestore, uid: String) = db.collection("users").document(uid)
+
+    private fun lobbiesColRef(db: FirebaseFirestore, uid: String) = userDocRef(db, uid).collection("lobbies")
 
     /**
      * Syncs the authenticated user's profile document under /users/{uid}.
@@ -66,8 +87,9 @@ class CloudSyncManager(context: Context) {
     ): Result<Unit> {
         val uid = user.uid
         val path = "users/$uid"
+        val db = requireFirestore() ?: return Result.failure(IllegalStateException("Cloud sync unavailable"))
         return try {
-            val docRef = userDocRef(uid)
+            val docRef = userDocRef(db, uid)
             val snap = docRef.get().await()
             val displayName = (user.displayName?.takeIf { it.isNotBlank() }
                 ?: settings.defaultTeamName.takeIf { it.isNotBlank() }
@@ -125,8 +147,9 @@ class CloudSyncManager(context: Context) {
     ): Result<Unit> {
         val docId = safeId(lobby.id)
         val path = "users/$uid/lobbies/$docId"
+        val db = requireFirestore() ?: return Result.failure(IllegalStateException("Cloud sync unavailable"))
         return try {
-            val docRef = lobbiesColRef(uid).document(docId)
+            val docRef = lobbiesColRef(db, uid).document(docId)
             val snap = docRef.get().await()
 
             val matchMaps = lobby.matches
@@ -220,8 +243,9 @@ class CloudSyncManager(context: Context) {
     suspend fun deleteLobby(uid: String, lobbyId: String): Result<Unit> {
         val docId = safeId(lobbyId)
         val path = "users/$uid/lobbies/$docId"
+        val db = requireFirestore() ?: return Result.failure(IllegalStateException("Cloud sync unavailable"))
         return try {
-            lobbiesColRef(uid).document(docId).delete().await()
+            lobbiesColRef(db, uid).document(docId).delete().await()
             _status.update {
                 it.copy(
                     lastSyncMillis = System.currentTimeMillis(),
@@ -241,8 +265,9 @@ class CloudSyncManager(context: Context) {
 
     suspend fun pullAllCloudLobbies(uid: String): Result<List<ScrimLobby>> {
         val path = "users/$uid/lobbies"
+        val db = requireFirestore() ?: return Result.failure(IllegalStateException("Cloud sync unavailable"))
         return try {
-            val snapshot = lobbiesColRef(uid).get().await()
+            val snapshot = lobbiesColRef(db, uid).get().await()
             val lobbies = snapshot.documents.mapNotNull { decodeLobby(it) }
             _status.update {
                 it.copy(
@@ -340,8 +365,9 @@ class CloudSyncManager(context: Context) {
      * Real-time Firestore listener for lobbies owned by [uid].
      */
     fun observeCloudLobbies(uid: String): Flow<List<ScrimLobby>> {
+        val db = requireFirestore() ?: return kotlinx.coroutines.flow.emptyFlow()
         val path = "users/$uid/lobbies"
-        return lobbiesColRef(uid)
+        return lobbiesColRef(db, uid)
             .snapshots()
             .map { snapshot ->
                 val list = snapshot.documents.mapNotNull { decodeLobby(it) }
@@ -357,7 +383,7 @@ class CloudSyncManager(context: Context) {
             }
             .catch { e ->
                 if (e is CancellationException) throw e
-                val unauthAfterSignOut = Firebase.auth.currentUser == null
+                val unauthAfterSignOut = runCatching { Firebase.auth.currentUser == null }.getOrDefault(true)
                 if (!unauthAfterSignOut) {
                     handleFirestoreError(e, OperationType.LIST, path)
                     _status.update { it.copy(lastError = e.localizedMessage ?: "Sync stream paused") }

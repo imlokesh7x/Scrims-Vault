@@ -73,7 +73,8 @@ object GoogleAuthHelper {
         context: Context,
         onSignedIn: (FirebaseUser) -> Unit
     ): Boolean {
-        val current = Firebase.auth.currentUser
+        val auth = FirebaseSafety.safeAuth(context) ?: return false
+        val current = auth.currentUser
         if (current != null) {
             onSignedIn(current)
             return true
@@ -95,7 +96,7 @@ object GoogleAuthHelper {
 
         return try {
             val result = credentialManager.getCredential(activity, request)
-            val user = exchangeCredential(result.credential)
+            val user = exchangeCredential(context, result.credential)
             if (user != null) {
                 onSignedIn(user)
                 true
@@ -147,7 +148,7 @@ object GoogleAuthHelper {
 
         try {
             val result = credentialManager.getCredential(activity, request)
-            val user = exchangeCredential(result.credential)
+            val user = exchangeCredential(context, result.credential)
             if (user != null) {
                 onSuccess(user)
             } else {
@@ -168,15 +169,16 @@ object GoogleAuthHelper {
         }
     }
 
-    private suspend fun exchangeCredential(credential: androidx.credentials.Credential): FirebaseUser? {
+    private suspend fun exchangeCredential(context: Context, credential: androidx.credentials.Credential): FirebaseUser? {
         if (credential !is CustomCredential ||
             credential.type != GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
         ) {
             return null
         }
+        val auth = FirebaseSafety.safeAuth(context) ?: return null
         val googleIdTokenCredential = GoogleIdTokenCredential.createFrom(credential.data)
         val firebaseCredential = GoogleAuthProvider.getCredential(googleIdTokenCredential.idToken, null)
-        val authResult = Firebase.auth.signInWithCredential(firebaseCredential).await()
+        val authResult = auth.signInWithCredential(firebaseCredential).await()
         return authResult.user
     }
 
@@ -192,7 +194,7 @@ object GoogleAuthHelper {
             }.onFailure { e ->
                 Log.w(TAG, "Failed clearing credential state: ${e.message}")
             }
-            Firebase.auth.signOut()
+            runCatching { FirebaseSafety.safeAuth(context)?.signOut() }
         }
     }
 }

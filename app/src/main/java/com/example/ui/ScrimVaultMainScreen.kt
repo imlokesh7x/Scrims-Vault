@@ -120,7 +120,7 @@ private data class PdfStudioRequest(
 fun ScrimVaultMainScreen(
     repository: ScrimRepository,
     cloudSyncManager: CloudSyncManager,
-    currentUser: FirebaseUser,
+    currentUser: FirebaseUser? = null,
     deepLinkLobbyId: String? = null,
     onConsumeDeepLink: () -> Unit = {},
     onSignOut: () -> Unit = {}
@@ -177,43 +177,49 @@ fun ScrimVaultMainScreen(
         }
     }
 
-    // Wire automatic Firestore cloud sync hooks on local changes
-    DisposableEffect(currentUser.uid, repository) {
-        val uid = currentUser.uid
-        repository.onLobbyMutated = { lobby ->
-            if (repository.settings.value.autoCloudSyncEnabled) {
-                scope.launch { cloudSyncManager.upsertLobby(uid, lobby) }
+    // Wire automatic Firestore cloud sync hooks on local changes (only when signed in & cloud available)
+    DisposableEffect(currentUser?.uid, repository) {
+        val activeUser = currentUser
+        if (activeUser == null || !cloudSyncManager.isAvailable) {
+            onDispose { }
+        } else {
+            val uid = activeUser.uid
+            repository.onLobbyMutated = { lobby ->
+                if (repository.settings.value.autoCloudSyncEnabled) {
+                    scope.launch { cloudSyncManager.upsertLobby(uid, lobby) }
+                }
             }
-        }
-        repository.onLobbyDeleted = { lobbyId ->
-            if (repository.settings.value.autoCloudSyncEnabled) {
-                scope.launch { cloudSyncManager.deleteLobby(uid, lobbyId) }
+            repository.onLobbyDeleted = { lobbyId ->
+                if (repository.settings.value.autoCloudSyncEnabled) {
+                    scope.launch { cloudSyncManager.deleteLobby(uid, lobbyId) }
+                }
             }
-        }
-        repository.onSettingsMutated = { updatedSettings ->
-            if (updatedSettings.autoCloudSyncEnabled) {
-                scope.launch { cloudSyncManager.syncUserProfile(currentUser, updatedSettings) }
+            repository.onSettingsMutated = { updatedSettings ->
+                if (updatedSettings.autoCloudSyncEnabled) {
+                    scope.launch { cloudSyncManager.syncUserProfile(activeUser, updatedSettings) }
+                }
             }
-        }
-        onDispose {
-            repository.onLobbyMutated = null
-            repository.onLobbyDeleted = null
-            repository.onSettingsMutated = null
+            onDispose {
+                repository.onLobbyMutated = null
+                repository.onLobbyDeleted = null
+                repository.onSettingsMutated = null
+            }
         }
     }
 
     // Initial two-way sync + real-time listener for this authenticated user
-    LaunchedEffect(currentUser.uid, initialized) {
-        if (!initialized) return@LaunchedEffect
+    LaunchedEffect(currentUser?.uid, initialized) {
+        val activeUser = currentUser ?: return@LaunchedEffect
+        if (!initialized || !cloudSyncManager.isAvailable) return@LaunchedEffect
         if (repository.settings.value.autoCloudSyncEnabled) {
             cloudSyncManager.performFullSync(
-                user = currentUser,
+                user = activeUser,
                 settings = repository.settings.value,
                 localLobbies = repository.lobbies.value,
                 onMergeCloudLobbies = { cloudList -> repository.mergeCloudLobbies(cloudList) }
             )
         }
-        cloudSyncManager.observeCloudLobbies(currentUser.uid).collect { cloudList ->
+        cloudSyncManager.observeCloudLobbies(activeUser.uid).collect { cloudList ->
             repository.mergeCloudLobbies(cloudList)
         }
     }
@@ -666,25 +672,35 @@ fun ScrimVaultMainScreen(
                                     currentUser = currentUser,
                                     cloudSyncStatus = cloudSyncStatus,
                                     onSyncCloudNow = {
-                                        scope.launch {
-                                            val res = cloudSyncManager.performFullSync(
-                                                user = currentUser,
-                                                settings = settings,
-                                                localLobbies = lobbies,
-                                                onMergeCloudLobbies = { list -> repository.mergeCloudLobbies(list) }
-                                            )
-                                            res.onSuccess { showToast(it) }
-                                                .onFailure { showToast(it.localizedMessage ?: "Cloud sync failed") }
+                                        val activeUser = currentUser
+                                        if (activeUser == null) {
+                                            showToast("Cloud sync requires Google Sign-In configuration in this build")
+                                        } else {
+                                            scope.launch {
+                                                val res = cloudSyncManager.performFullSync(
+                                                    user = activeUser,
+                                                    settings = settings,
+                                                    localLobbies = lobbies,
+                                                    onMergeCloudLobbies = { list -> repository.mergeCloudLobbies(list) }
+                                                )
+                                                res.onSuccess { showToast(it) }
+                                                    .onFailure { showToast(it.localizedMessage ?: "Cloud sync failed") }
+                                            }
                                         }
                                     },
                                     onPullFromCloud = {
-                                        scope.launch {
-                                            val res = cloudSyncManager.pullAllCloudLobbies(currentUser.uid)
-                                            res.onSuccess { list ->
-                                                val merged = repository.mergeCloudLobbies(list)
-                                                showToast("Restored $merged lobbies from cloud (${list.size} total)")
-                                            }.onFailure {
-                                                showToast(it.localizedMessage ?: "Cloud restore failed")
+                                        val activeUser = currentUser
+                                        if (activeUser == null) {
+                                            showToast("Cloud restore requires Google Sign-In configuration in this build")
+                                        } else {
+                                            scope.launch {
+                                                val res = cloudSyncManager.pullAllCloudLobbies(activeUser.uid)
+                                                res.onSuccess { list ->
+                                                    val merged = repository.mergeCloudLobbies(list)
+                                                    showToast("Restored $merged lobbies from cloud (${list.size} total)")
+                                                }.onFailure {
+                                                    showToast(it.localizedMessage ?: "Cloud restore failed")
+                                                }
                                             }
                                         }
                                     },
@@ -825,61 +841,67 @@ fun ScrimVaultMainScreen(
     }
 
     if (showAccountSheet) {
-        AccountSheet(
-            user = currentUser,
-            syncStatus = cloudSyncStatus,
-            autoSyncEnabled = settings.autoCloudSyncEnabled,
-            driveFolderDisplay = storageHealth.displayPath,
-            localLobbyCount = lobbies.size,
-            onToggleAutoSync = { enabled ->
-                scope.launch {
-                    repository.updateSettings { it.copy(autoCloudSyncEnabled = enabled) }
-                    if (enabled) {
-                        cloudSyncManager.performFullSync(
-                            user = currentUser,
-                            settings = repository.settings.value,
-                            localLobbies = repository.lobbies.value,
+        val activeUser = currentUser
+        if (activeUser == null) {
+            showAccountSheet = false
+            showToast("Offline local mode active — use Settings -> Vault Storage for Drive/ZIP backups")
+        } else {
+            AccountSheet(
+                user = activeUser,
+                syncStatus = cloudSyncStatus,
+                autoSyncEnabled = settings.autoCloudSyncEnabled,
+                driveFolderDisplay = storageHealth.displayPath,
+                localLobbyCount = lobbies.size,
+                onToggleAutoSync = { enabled ->
+                    scope.launch {
+                        repository.updateSettings { it.copy(autoCloudSyncEnabled = enabled) }
+                        if (enabled) {
+                            cloudSyncManager.performFullSync(
+                                user = activeUser,
+                                settings = repository.settings.value,
+                                localLobbies = repository.lobbies.value,
+                                onMergeCloudLobbies = { list -> repository.mergeCloudLobbies(list) }
+                            )
+                        }
+                    }
+                },
+                onSyncNow = {
+                    scope.launch {
+                        val res = cloudSyncManager.performFullSync(
+                            user = activeUser,
+                            settings = settings,
+                            localLobbies = lobbies,
                             onMergeCloudLobbies = { list -> repository.mergeCloudLobbies(list) }
                         )
+                        res.onSuccess { showToast(it) }
+                            .onFailure { showToast(it.localizedMessage ?: "Cloud sync failed") }
                     }
-                }
-            },
-            onSyncNow = {
-                scope.launch {
-                    val res = cloudSyncManager.performFullSync(
-                        user = currentUser,
-                        settings = settings,
-                        localLobbies = lobbies,
-                        onMergeCloudLobbies = { list -> repository.mergeCloudLobbies(list) }
-                    )
-                    res.onSuccess { showToast(it) }
-                        .onFailure { showToast(it.localizedMessage ?: "Cloud sync failed") }
-                }
-            },
-            onPullFromCloud = {
-                scope.launch {
-                    val res = cloudSyncManager.pullAllCloudLobbies(currentUser.uid)
-                    res.onSuccess { list ->
-                        val merged = repository.mergeCloudLobbies(list)
-                        showToast("Restored $merged lobbies from cloud (${list.size} total)")
-                    }.onFailure {
-                        showToast(it.localizedMessage ?: "Cloud restore failed")
+                },
+                onPullFromCloud = {
+                    scope.launch {
+                        val res = cloudSyncManager.pullAllCloudLobbies(activeUser.uid)
+                        res.onSuccess { list ->
+                            val merged = repository.mergeCloudLobbies(list)
+                            showToast("Restored $merged lobbies from cloud (${list.size} total)")
+                        }.onFailure {
+                            showToast(it.localizedMessage ?: "Cloud restore failed")
+                        }
                     }
-                }
-            },
-            onPickDriveFolder = {
-                accountDriveFolderPicker.launch(null)
-            },
-            onUploadZipBackup = {
-                scope.launch {
-                    val f = repository.exportBackupZipFile()
-                    ResultCardGenerator.shareFile(context, f, "application/zip", "Save ZIP Backup to Google Drive")
-                }
-            },
-            onSignOut = onSignOut,
-            onShowMessage = ::showToast,
-            onDismiss = { showAccountSheet = false }
-        )
+                },
+                onPickDriveFolder = {
+                    accountDriveFolderPicker.launch(null)
+                },
+                onUploadZipBackup = {
+                    scope.launch {
+                        val f = repository.exportBackupZipFile()
+                        ResultCardGenerator.shareFile(context, f, "application/zip", "Save ZIP Backup to Google Drive")
+                    }
+                },
+                onSignOut = onSignOut,
+                onShowMessage = ::showToast,
+                onDismiss = { showAccountSheet = false }
+            )
+        }
     }
 
     pdfRequest?.let { req ->

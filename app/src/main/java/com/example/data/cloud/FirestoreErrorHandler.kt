@@ -20,7 +20,7 @@ fun handleFirestoreError(
     operationType: OperationType,
     path: String?
 ) {
-    val currentUser = Firebase.auth.currentUser
+    val currentUser = runCatching { Firebase.auth.currentUser }.getOrNull()
     val providerArray = JSONArray().apply {
         currentUser?.providerData?.forEach { info ->
             put(
