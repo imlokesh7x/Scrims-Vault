@@ -136,6 +136,7 @@ fun SettingsScreen(
     cloudSyncStatus: CloudSyncStatus = CloudSyncStatus(),
     onSyncCloudNow: () -> Unit = {},
     onPullFromCloud: () -> Unit = {},
+    onRetryCloudAuth: () -> Unit = {},
     onSignOut: () -> Unit = {},
     contentPadding: PaddingValues = PaddingValues()
 ) {
@@ -232,13 +233,64 @@ fun SettingsScreen(
         }
 
         // ---- Cloud Account & Google Drive Sync ----
-        if (currentUser != null) {
-            item {
-                val cloudLastSync = remember(cloudSyncStatus.lastSyncMillis) {
-                    if (cloudSyncStatus.lastSyncMillis <= 0L) "Not synced yet"
-                    else SimpleDateFormat("dd MMM, hh:mm a", Locale.ENGLISH).format(Date(cloudSyncStatus.lastSyncMillis))
-                }
-                SettingsCard(title = "Cloud Account & Drive Sync", icon = AccountCloudIcons.GoogleCloudShield) {
+        item {
+            SettingsCard(title = "Cloud Account & Drive Sync", icon = AccountCloudIcons.GoogleCloudShield) {
+                if (currentUser == null) {
+                    val diag = com.example.data.cloud.FirebaseSafety.lastDiagnosticMessage
+                        ?: "Google Sign-In is not configured in this APK build."
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.65f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = "Google Account Not Connected",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.onErrorContainer
+                            )
+                            Text(
+                                text = diag,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer
+                            )
+                        }
+                    }
+                    StorageActionHintRow(
+                        icon = AccountCloudIcons.AutoSyncOrbit,
+                        accentColor = Color(0xFF1A73E8),
+                        title = "Retry Google Connection",
+                        hint = "Re-check Firebase config & open Google Sign-In",
+                        buttonLabel = "Retry",
+                        testTag = "settings_retry_cloud_button",
+                        onClick = onRetryCloudAuth
+                    )
+                    StorageActionHintRow(
+                        icon = AccountCloudIcons.DriveFolderLink,
+                        accentColor = Color(0xFFD97706),
+                        title = "Google Drive / Folder",
+                        hint = "Pick Google Drive or local folder (${storageHealth.displayPath})",
+                        buttonLabel = "Drive",
+                        testTag = "settings_drive_folder_button",
+                        onClick = { folderPicker.launch(null) }
+                    )
+                    StorageActionHintRow(
+                        icon = AccountCloudIcons.CloudUploadZip,
+                        accentColor = Color(0xFF0284C7),
+                        title = "Backup .ZIP to Drive",
+                        hint = "Export full archive with screenshots to save in Google Drive",
+                        buttonLabel = "Upload",
+                        testTag = "settings_drive_upload_zip_button",
+                        onClick = onExportBackupZip
+                    )
+                } else {
+                    val cloudLastSync = remember(cloudSyncStatus.lastSyncMillis) {
+                        if (cloudSyncStatus.lastSyncMillis <= 0L) "Not synced yet"
+                        else SimpleDateFormat("dd MMM, hh:mm a", Locale.ENGLISH).format(Date(cloudSyncStatus.lastSyncMillis))
+                    }
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
                             text = currentUser.displayName?.takeIf { it.isNotBlank() } ?: "Google Account",

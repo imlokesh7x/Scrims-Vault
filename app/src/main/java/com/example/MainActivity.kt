@@ -36,23 +36,24 @@ class MainActivity : ComponentActivity() {
         deepLinkLobbyId = intent?.getStringExtra(LiveSessionCoordinator.EXTRA_LOBBY_ID)
 
         val app = application as ScrimVaultApp
-        val firebaseAuth = FirebaseSafety.safeAuth(this)
 
         setContent {
             val settings by app.repository.settings.collectAsStateWithLifecycle()
             val scope = rememberCoroutineScope()
-            var currentUser by remember { mutableStateOf(firebaseAuth?.currentUser) }
+            var firebaseAuth by remember { mutableStateOf(FirebaseSafety.safeAuth(this@MainActivity)) }
+            var currentUser by remember(firebaseAuth) { mutableStateOf(firebaseAuth?.currentUser) }
 
             DisposableEffect(firebaseAuth) {
-                if (firebaseAuth == null) {
+                val activeAuth = firebaseAuth
+                if (activeAuth == null) {
                     onDispose { }
                 } else {
                     val listener = FirebaseAuth.AuthStateListener { auth ->
                         currentUser = auth.currentUser
                     }
-                    firebaseAuth.addAuthStateListener(listener)
+                    activeAuth.addAuthStateListener(listener)
                     onDispose {
-                        firebaseAuth.removeAuthStateListener(listener)
+                        activeAuth.removeAuthStateListener(listener)
                     }
                 }
             }
@@ -68,13 +69,17 @@ class MainActivity : ComponentActivity() {
                 ) {
                     val user = currentUser
                     if (firebaseAuth == null) {
-                        // Graceful local-only fallback when Firebase isn't configured in this APK build
                         ScrimVaultMainScreen(
                             repository = app.repository,
                             cloudSyncManager = app.cloudSyncManager,
                             currentUser = null,
                             deepLinkLobbyId = deepLinkLobbyId,
                             onConsumeDeepLink = { deepLinkLobbyId = null },
+                            onRetryCloudAuth = {
+                                val retried = FirebaseSafety.safeAuth(this@MainActivity)
+                                firebaseAuth = retried
+                                retried != null
+                            },
                             onSignOut = {}
                         )
                     } else if (user == null) {
@@ -91,6 +96,7 @@ class MainActivity : ComponentActivity() {
                                 currentUser = user,
                                 deepLinkLobbyId = deepLinkLobbyId,
                                 onConsumeDeepLink = { deepLinkLobbyId = null },
+                                onRetryCloudAuth = { true },
                                 onSignOut = {
                                     scope.launch {
                                         GoogleAuthHelper.signOut(this@MainActivity) {

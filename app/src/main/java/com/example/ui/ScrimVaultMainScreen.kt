@@ -123,6 +123,7 @@ fun ScrimVaultMainScreen(
     currentUser: FirebaseUser? = null,
     deepLinkLobbyId: String? = null,
     onConsumeDeepLink: () -> Unit = {},
+    onRetryCloudAuth: () -> Boolean = { false },
     onSignOut: () -> Unit = {}
 ) {
     val context = LocalContext.current
@@ -704,6 +705,15 @@ fun ScrimVaultMainScreen(
                                             }
                                         }
                                     },
+                                    onRetryCloudAuth = {
+                                        val ok = onRetryCloudAuth()
+                                        if (!ok) {
+                                            showToast(
+                                                com.example.data.cloud.FirebaseSafety.lastDiagnosticMessage
+                                                    ?: "Google Sign-In config missing in this APK"
+                                            )
+                                        }
+                                    },
                                     onSignOut = onSignOut,
                                     contentPadding = innerPadding
                                 )
@@ -843,8 +853,40 @@ fun ScrimVaultMainScreen(
     if (showAccountSheet) {
         val activeUser = currentUser
         if (activeUser == null) {
-            showAccountSheet = false
-            showToast("Offline local mode active — use Settings -> Vault Storage for Drive/ZIP backups")
+            androidx.compose.material3.AlertDialog(
+                onDismissRequest = { showAccountSheet = false },
+                title = { Text("Google Account Setup") },
+                text = {
+                    Text(
+                        com.example.data.cloud.FirebaseSafety.lastDiagnosticMessage
+                            ?: "Google Sign-In is not configured in this APK build. Your local data and Drive/ZIP backups still work normally."
+                    )
+                },
+                confirmButton = {
+                    androidx.compose.material3.Button(
+                        onClick = {
+                            val ok = onRetryCloudAuth()
+                            if (ok) {
+                                showAccountSheet = false
+                            } else {
+                                showToast("Still missing google-services.json in this APK build")
+                            }
+                        }
+                    ) {
+                        Text("Retry Connection")
+                    }
+                },
+                dismissButton = {
+                    androidx.compose.material3.TextButton(
+                        onClick = {
+                            showAccountSheet = false
+                            currentTab = ScrimTab.SETTINGS
+                        }
+                    ) {
+                        Text("Open Settings")
+                    }
+                }
+            )
         } else {
             AccountSheet(
                 user = activeUser,
