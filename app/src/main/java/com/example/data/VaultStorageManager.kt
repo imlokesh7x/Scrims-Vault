@@ -646,15 +646,15 @@ class VaultStorageManager(private val context: Context) {
         val fileName = "FF_Scrim_Log_${safeLabel}.csv"
         val csvFile = File(internalShareDir, fileName)
         val sb = StringBuilder()
-        sb.appendLine("Date,Lobby,TeamName,Organizer,Slot,Time,Standing,Top4Prize,EntryFee_INR,PrizeWon_INR,MatchNo,Map,Rank,Kills,PlacementPts,KillPts,TotalPts,Notes")
+        sb.appendLine("Date,Lobby,TeamName,Players,Organizer,Slot,Time,Standing,MatchNo,Map,Rank,Kills,PlacementPts,KillPts,TotalPts,Notes")
         fun esc(s: String): String = "\"${s.replace("\"", "\"\"")}\""
         lobbies.sortedByDescending { it.dateIso }.forEach { lobby ->
+            val players = lobby.playerNames.joinToString(" | ")
             if (lobby.matches.isEmpty()) {
                 sb.appendLine(
                     listOf(
-                        lobby.dateIso, esc(lobby.lobbyName), esc(lobby.teamName), esc(lobby.organizer),
-                        esc(lobby.slotNumber), esc(lobby.timeLabel), lobby.overallStanding ?: "",
-                        lobby.top4PrizeEligible, lobby.entryFee, lobby.prizeWon,
+                        lobby.dateIso, esc(lobby.lobbyName), esc(lobby.teamName), esc(players),
+                        esc(lobby.organizer), esc(lobby.slotNumber), esc(lobby.timeLabel), lobby.overallStanding ?: "",
                         "", "", "", "", "", "", "", ""
                     ).joinToString(",")
                 )
@@ -662,9 +662,8 @@ class VaultStorageManager(private val context: Context) {
                 lobby.matches.sortedBy { it.matchNumber }.forEach { m ->
                     sb.appendLine(
                         listOf(
-                            lobby.dateIso, esc(lobby.lobbyName), esc(lobby.teamName), esc(lobby.organizer),
-                            esc(lobby.slotNumber), esc(lobby.timeLabel), lobby.overallStanding ?: "",
-                            lobby.top4PrizeEligible, lobby.entryFee, lobby.prizeWon,
+                            lobby.dateIso, esc(lobby.lobbyName), esc(lobby.teamName), esc(players),
+                            esc(lobby.organizer), esc(lobby.slotNumber), esc(lobby.timeLabel), lobby.overallStanding ?: "",
                             m.matchNumber, esc(m.mapName), m.rank, m.kills,
                             m.placementPoints, m.killPoints, m.totalPoints, esc(m.notes)
                         ).joinToString(",")
@@ -676,6 +675,21 @@ class VaultStorageManager(private val context: Context) {
         csvFile.writeText(content)
         writeBinaryToPersistentVault("Backups", fileName, "text/csv", content.toByteArray(Charsets.UTF_8), settings.storageTreeUri)
         csvFile
+    }
+
+    suspend fun clearExportCache(): Long = withContext(Dispatchers.IO) {
+        var bytesFreed = 0L
+        listOf(internalShareDir, File(context.cacheDir, "exports")).forEach { dir ->
+            if (dir.exists()) {
+                dir.walkBottomUp().forEach { file ->
+                    if (file.isFile) {
+                        bytesFreed += file.length()
+                        runCatching { file.delete() }
+                    }
+                }
+            }
+        }
+        bytesFreed
     }
 
     private fun compressImageBytes(rawBytes: ByteArray, maxWidth: Int, quality: Int): ByteArray? {

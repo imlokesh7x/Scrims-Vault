@@ -93,8 +93,8 @@ private val BooyahGold = Color(0xFFFBBF24)
 private val BooyahGoldDeep = Color(0xFFB45309)
 
 private enum class VaultBrowseMode(val label: String) {
-    FILE_MANAGER("File Manager"),
-    SLIDING("Sliding View")
+    SLIDING("Sliding View"),
+    FILE_MANAGER("File Manager")
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -113,7 +113,7 @@ fun VaultFoldersScreen(
         ScoringAndAnalytics.buildVaultTree(lobbies, settings.scoring)
     }
 
-    var browseMode by remember { mutableStateOf(VaultBrowseMode.FILE_MANAGER) }
+    var browseMode by remember { mutableStateOf(VaultBrowseMode.SLIDING) }
     var selectedMonthKey by remember { mutableStateOf<String?>(null) }
     var selectedWeekIndex by remember { mutableStateOf<Int?>(null) }
     var selectedDayIso by remember { mutableStateOf<String?>(null) }
@@ -422,9 +422,9 @@ fun VaultFoldersScreen(
                             }
 
                             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                KpiMiniCard("Podiums", "${rollStats.lobbyTop1Count + rollStats.lobbyTop2Count + rollStats.lobbyTop3Count}", Modifier.weight(1f))
+                                KpiMiniCard("Top 3", "${rollStats.lobbyTop1Count + rollStats.lobbyTop2Count + rollStats.lobbyTop3Count}", Modifier.weight(1f))
                                 KpiMiniCard("Avg Rank", "#${"%.1f".format(Locale.ENGLISH, rollStats.avgRank)}", Modifier.weight(1f))
-                                KpiMiniCard("Prize", ScoringAndAnalytics.formatCurrency(rollStats.totalPrizeWon, settings.currencySymbol), Modifier.weight(1f))
+                                KpiMiniCard("Lobbies", "${rollStats.lobbyCount}", Modifier.weight(1f))
                             }
                         }
                     }
@@ -435,7 +435,7 @@ fun VaultFoldersScreen(
                         EmptyVaultState(
                             icon = Icons.Rounded.Folder,
                             title = "Vault is empty",
-                            subtitle = "Once you create a lobby record, FF ScrimLog organizes it automatically in both File Manager folders and Sliding View.",
+                            subtitle = "Once you create a lobby record, FF ScrimLog organizes it automatically in both Sliding View and File Manager folders.",
                             actionLabel = "+ Create First Lobby",
                             onAction = { onAddLobbyOnDate(java.time.LocalDate.now().toString()) }
                         )
@@ -659,7 +659,6 @@ fun VaultFoldersScreen(
                                 title = month.label,
                                 subtitle = "${month.weeks.size} weeks • ${month.stats.lobbyCount} lobbies • ${month.stats.matchCount} matches",
                                 stats = month.stats,
-                                currencySymbol = settings.currencySymbol,
                                 onClick = { selectedMonthKey = month.key }
                             )
                         }
@@ -671,7 +670,6 @@ fun VaultFoldersScreen(
                                     title = week.label,
                                     subtitle = "${week.days.size} days • ${week.stats.lobbyCount} lobbies • ${week.stats.matchCount} matches",
                                     stats = week.stats,
-                                    currencySymbol = settings.currencySymbol,
                                     onClick = { selectedWeekIndex = week.weekIndex }
                                 )
                                 week.previousWeekDelta?.let { d ->
@@ -693,7 +691,6 @@ fun VaultFoldersScreen(
                                 title = ScoringAndAnalytics.formatFullDate(day.dateIso),
                                 subtitle = "${day.lobbies.size} lobbies • ${day.stats.matchCount} matches • ${day.stats.totalKills} kills",
                                 stats = day.stats,
-                                currencySymbol = settings.currencySymbol,
                                 onClick = { selectedDayIso = day.dateIso }
                             )
                         }
@@ -902,7 +899,6 @@ private fun FolderRollupCard(
     title: String,
     subtitle: String,
     stats: PeriodStats,
-    currencySymbol: String,
     onClick: () -> Unit
 ) {
     Surface(
@@ -943,7 +939,7 @@ private fun FolderRollupCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Text(
-                    "Avg #${"%.1f".format(Locale.ENGLISH, stats.avgRank)} • ${stats.booyahCount} Booyah • ${ScoringAndAnalytics.formatCurrency(stats.totalPrizeWon, currencySymbol)}",
+                    "Avg #${"%.1f".format(Locale.ENGLISH, stats.avgRank)} • ${stats.booyahCount} Booyah • ${stats.totalKills} Kills",
                     style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

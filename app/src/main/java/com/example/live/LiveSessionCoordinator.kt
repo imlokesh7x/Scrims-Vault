@@ -2,6 +2,7 @@ package com.example.live
 
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import androidx.core.content.ContextCompat
@@ -23,6 +24,38 @@ object LiveSessionCoordinator {
 
     fun canDrawOverlays(context: Context): Boolean {
         return Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(context)
+    }
+
+    /**
+     * Builds the best intent for granting "Display over other apps" on all Android OEMs
+     * with safe fallback when package-scoped overlay pages are blocked.
+     */
+    fun buildOverlayPermissionIntent(context: Context): Intent {
+        val pkgIntent = Intent(
+            Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+            Uri.parse("package:${context.packageName}")
+        )
+        return if (pkgIntent.resolveActivity(context.packageManager) != null) {
+            pkgIntent
+        } else {
+            val generic = Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION)
+            if (generic.resolveActivity(context.packageManager) != null) generic
+            else buildAppInfoIntent(context)
+        }
+    }
+
+    /** Opens App Info so Android 13+ users can tap ⋮ -> Allow restricted settings if locked. */
+    fun buildAppInfoIntent(context: Context): Intent {
+        return Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+            data = Uri.fromParts("package", context.packageName, null)
+        }
+    }
+
+    fun openAppInfoSettings(context: Context) {
+        runCatching {
+            val intent = buildAppInfoIntent(context).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(intent)
+        }
     }
 
     fun startLiveForLobby(context: Context, lobbyId: String) {

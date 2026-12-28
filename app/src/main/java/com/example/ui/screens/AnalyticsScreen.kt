@@ -65,7 +65,6 @@ import com.example.ui.components.PerformanceRingGauge
 import com.example.ui.components.RankDistributionChart
 import com.example.ui.components.StackedPointsBarChart
 import com.example.ui.theme.PodiumBronze
-import com.example.ui.theme.PodiumEmeraldBonus
 import com.example.ui.theme.PodiumGold
 import com.example.ui.theme.PodiumSilver
 import java.time.DayOfWeek
@@ -428,7 +427,7 @@ fun AnalyticsScreen(
                 )
             }
 
-            // 5. Podium & Prize Summary Card
+            // 5. Ranking Summary Card (#1 Booyah, #2 Second, #3 Third only)
             item {
                 Surface(
                     shape = RoundedCornerShape(24.dp),
@@ -436,17 +435,11 @@ fun AnalyticsScreen(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text("Podium & Prize Summary", style = MaterialTheme.typography.titleMedium)
+                        Text("Ranking Summary", style = MaterialTheme.typography.titleMedium)
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            KpiMiniCard("#1 Gold", "${curStats.lobbyTop1Count}", Modifier.weight(1f), accent = PodiumGold)
-                            KpiMiniCard("#2 Silver", "${curStats.lobbyTop2Count}", Modifier.weight(1f), accent = PodiumSilver)
-                            KpiMiniCard("#3 Bronze", "${curStats.lobbyTop3Count}", Modifier.weight(1f), accent = PodiumBronze)
-                            KpiMiniCard("#4 Bonus", "${curStats.lobbyTop4PrizeCount}", Modifier.weight(1f), accent = PodiumEmeraldBonus)
-                        }
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            KpiMiniCard("Entry Fees", ScoringAndAnalytics.formatCurrency(curStats.totalEntryFees), Modifier.weight(1f))
-                            KpiMiniCard("Prize Won", ScoringAndAnalytics.formatCurrency(curStats.totalPrizeWon), Modifier.weight(1f))
-                            KpiMiniCard("Net Profit", ScoringAndAnalytics.formatCurrency(curStats.netProfit), Modifier.weight(1f))
+                            KpiMiniCard("#1 Booyah", "${curStats.lobbyTop1Count}", Modifier.weight(1f), icon = Icons.Rounded.EmojiEvents, accent = PodiumGold)
+                            KpiMiniCard("#2 Second", "${curStats.lobbyTop2Count}", Modifier.weight(1f), accent = PodiumSilver)
+                            KpiMiniCard("#3 Third", "${curStats.lobbyTop3Count}", Modifier.weight(1f), accent = PodiumBronze)
                         }
                     }
                 }
@@ -464,7 +457,7 @@ fun AnalyticsScreen(
                     "Balanced Free Fire consistency metric combining three weighted pillars:\n\n" +
                         "• 50% Avg Total Pts/Match vs. benchmark (${settings.scoring.logicalBenchmarkPtsPerMatch.toInt()} pts = 100%)\n" +
                         "• 30% Placement Consistency (avg placement pts / ${settings.scoring.placementPointsForRank(1)})\n" +
-                        "• 20% Top-3 / Prize-Podium Finish Rate\n\n" +
+                        "• 20% Top-3 Finish Rate (#1 Booyah, #2 Second, #3 Third)\n\n" +
                         "Adjust the benchmark anytime in Settings → Scoring Table."
                 )
             },

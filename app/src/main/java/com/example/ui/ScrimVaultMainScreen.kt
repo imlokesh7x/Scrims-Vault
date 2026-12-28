@@ -231,8 +231,7 @@ fun ScrimVaultMainScreen(
                             repository.updateSettings {
                                 it.copy(
                                     regionName = region.regionName,
-                                    timeZoneId = region.timeZoneId,
-                                    currencySymbol = region.currencySymbol
+                                    timeZoneId = region.timeZoneId
                                 )
                             }
                         }
@@ -292,6 +291,9 @@ fun ScrimVaultMainScreen(
                 },
                 onChangeLobbyAccent = { key ->
                     scope.launch { repository.createOrUpdateLobby(detailLobby.copy(lobbyAccentKey = key)) }
+                },
+                onUpdatePlayerNames = { players ->
+                    scope.launch { repository.createOrUpdateLobby(detailLobby.copy(playerNames = players)) }
                 },
                 onDeleteLobby = {
                     val idToDelete = detailLobby.id
@@ -455,8 +457,9 @@ fun ScrimVaultMainScreen(
                                     },
                                     onQuickOpenSlot = { date, slot ->
                                         scope.launch {
-                                            val lobby = repository.ensureDailySlotLobby(date, slot)
+                                            val lobby = repository.createFreshSlotLobby(date, slot)
                                             openedLobbyId = lobby.id
+                                            showToast("Created ${lobby.displayRecordName}")
                                         }
                                     },
                                     onLoadAllSlotsForDate = { date ->
@@ -464,7 +467,7 @@ fun ScrimVaultMainScreen(
                                             val count = repository.ensureAllDailySlotsForDate(date)
                                             showToast(
                                                 if (count > 0) "Created $count lobby records"
-                                                else "All default lobby timings already exist"
+                                                else "Default lobby timings are already loaded — tap any timing chip to add another lobby"
                                             )
                                         }
                                     },
@@ -511,6 +514,16 @@ fun ScrimVaultMainScreen(
                                     settings = settings,
                                     storageHealth = storageHealth,
                                     onUpdateSettings = { transform -> scope.launch { repository.updateSettings(transform) } },
+                                    onUpdateIslandLive = { island ->
+                                        repository.updateIslandSettingsLive(island)
+                                        LiveSessionCoordinator.refreshActiveControls(context)
+                                    },
+                                    onCommitIsland = { island ->
+                                        scope.launch {
+                                            repository.commitIslandSettings(island)
+                                            LiveSessionCoordinator.refreshActiveControls(context)
+                                        }
+                                    },
                                     onUpdateLogo = { uri -> scope.launch { repository.updateTeamLogo(uri) } },
                                     onAddCustomMap = { map -> scope.launch { repository.addCustomMap(map) } },
                                     onRemoveCustomMap = { map -> scope.launch { repository.removeCustomMap(map) } },
@@ -557,6 +570,14 @@ fun ScrimVaultMainScreen(
                                     },
                                     onExportExcelAll = {
                                         exportExcel(lobbies, "All_Scrims")
+                                    },
+                                    onClearCache = {
+                                        scope.launch {
+                                            val freed = repository.clearCache()
+                                            val kb = freed / 1024.0
+                                            val txt = if (kb >= 1024.0) "%.2f MB".format(kb / 1024.0) else "%.1f KB".format(kb)
+                                            showToast(if (freed > 0L) "Cache cleared ($txt freed)" else "Cache is already clean")
+                                        }
                                     },
                                     onOpenPdfStudio = {
                                         pdfRequest = PdfStudioRequest(PdfScope.CUSTOM, lobbies, "Full Vault Report")
@@ -647,8 +668,9 @@ fun ScrimVaultMainScreen(
             },
             onPickLobbyTiming = { timing ->
                 scope.launch {
-                    val created = repository.ensureDailySlotLobby(selectedDateIso, timing)
+                    val created = repository.createFreshSlotLobby(selectedDateIso, timing)
                     openedLobbyId = created.id
+                    showToast("Created ${created.displayRecordName}")
                 }
             },
             onCreateCustomLobby = {

@@ -56,20 +56,16 @@ object ExcelExporter {
             listOf("Avg Kills / Match", "%.2f".format(Locale.ENGLISH, stats.avgKillsPerMatch).toDouble()),
             listOf("Avg Rank", "%.2f".format(Locale.ENGLISH, stats.avgRank).toDouble()),
             listOf("Logical Performance Index (0-100)", "%.1f".format(Locale.ENGLISH, stats.logicalPerformanceScore).toDouble()),
-            listOf("Lobby #1 Gold", stats.lobbyTop1Count),
-            listOf("Lobby #2 Silver", stats.lobbyTop2Count),
-            listOf("Lobby #3 Bronze", stats.lobbyTop3Count),
-            listOf("Lobby #4 Bonus Prize", stats.lobbyTop4PrizeCount),
-            listOf("Total Entry Fees (INR)", stats.totalEntryFees),
-            listOf("Total Prize Won (INR)", stats.totalPrizeWon),
-            listOf("Net Profit (INR)", stats.netProfit)
+            listOf("Lobby #1 Booyah", stats.lobbyTop1Count),
+            listOf("Lobby #2 Second", stats.lobbyTop2Count),
+            listOf("Lobby #3 Third", stats.lobbyTop3Count)
         )
 
         val lobbyHeader = listOf<Any>(
-            "Date", "Time", "Lobby Name", "Team Name", "Organizer", "Slot",
-            "Planned Matches", "Logged Matches", "Standing", "Top 4 Prize",
+            "Date", "Time", "Lobby Name", "Team Name", "Players", "Organizer", "Slot",
+            "Planned Matches", "Logged Matches", "Standing",
             "Total Kills", "Placement Pts", "Kill Pts", "Total Pts",
-            "Booyahs", "Avg Rank", "Entry Fee (INR)", "Prize Won (INR)", "Net Profit (INR)"
+            "Booyahs", "Avg Rank"
         )
         val lobbyRows = listOf(lobbyHeader) + lobbies.sortedByDescending { it.dateIso }.map { l ->
             listOf<Any>(
@@ -77,21 +73,18 @@ object ExcelExporter {
                 l.timeLabel,
                 l.lobbyName,
                 l.teamName,
+                l.playerNames.joinToString(", "),
                 l.organizer,
                 l.slotNumber,
                 l.plannedMatches,
                 l.matches.size,
                 l.overallStanding ?: "",
-                if (l.top4PrizeEligible) "Yes" else "No",
                 l.totalKills,
                 l.totalPlacementPoints,
                 l.totalKillPoints,
                 l.totalPoints,
                 l.booyahCount,
-                if (l.matches.isNotEmpty()) "%.2f".format(Locale.ENGLISH, l.avgRank).toDouble() else 0.0,
-                l.entryFee,
-                l.prizeWon,
-                l.netProfit
+                if (l.matches.isNotEmpty()) "%.2f".format(Locale.ENGLISH, l.avgRank).toDouble() else 0.0
             )
         }
 
@@ -135,7 +128,7 @@ object ExcelExporter {
             putXml("xl/_rels/workbook.xml.rels", workbookRelsXml())
             putXml("xl/styles.xml", stylesXml())
             putXml("xl/worksheets/sheet1.xml", buildSheetXml(summaryRows, listOf(34, 24), headerRow = 6, titleRow = 1))
-            putXml("xl/worksheets/sheet2.xml", buildSheetXml(lobbyRows, listOf(12, 10, 22, 18, 16, 8, 12, 12, 10, 10, 10, 12, 10, 11, 9, 10, 14, 14, 14), headerRow = 1))
+            putXml("xl/worksheets/sheet2.xml", buildSheetXml(lobbyRows, listOf(12, 10, 22, 18, 26, 16, 8, 12, 12, 10, 10, 12, 10, 11, 9, 10), headerRow = 1))
             putXml("xl/worksheets/sheet3.xml", buildSheetXml(matchRows, listOf(12, 10, 22, 18, 9, 16, 8, 9, 8, 13, 10, 11, 30), headerRow = 1))
         }
 

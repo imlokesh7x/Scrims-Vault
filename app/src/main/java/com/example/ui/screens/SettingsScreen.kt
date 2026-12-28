@@ -2,7 +2,9 @@ package com.example.ui.screens
 
 import android.content.Intent
 import android.net.Uri
-import android.provider.Settings
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -32,22 +34,23 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoDelete
+import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudDone
-import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.Code
+import androidx.compose.material.icons.rounded.Email
+import androidx.compose.material.icons.rounded.GridOn
 import androidx.compose.material.icons.rounded.HelpOutline
 import androidx.compose.material.icons.rounded.Layers
+import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.PlayCircleOutline
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Restore
-import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.SportsEsports
-import androidx.compose.material.icons.rounded.TableChart
-import androidx.compose.material.icons.rounded.Upload
+import androidx.compose.material.icons.rounded.ViewAgenda
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -68,6 +71,8 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -84,12 +89,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.AccentPreset
 import com.example.data.AppSettings
+import com.example.data.DynamicIslandSettings
 import com.example.data.FreeFireDefaults
 import com.example.data.IslandPreset
 import com.example.data.StorageHealth
 import com.example.data.ThemeMode
 import com.example.live.LiveSessionCoordinator
 import com.example.ui.components.TeamLogoAvatar
+import com.example.ui.components.VaultBackupIcons
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -100,6 +107,8 @@ fun SettingsScreen(
     settings: AppSettings,
     storageHealth: StorageHealth,
     onUpdateSettings: ((AppSettings) -> AppSettings) -> Unit,
+    onUpdateIslandLive: (DynamicIslandSettings) -> Unit,
+    onCommitIsland: (DynamicIslandSettings) -> Unit,
     onUpdateLogo: (Uri?) -> Unit,
     onAddCustomMap: (String) -> Unit,
     onRemoveCustomMap: (String) -> Unit,
@@ -112,6 +121,7 @@ fun SettingsScreen(
     onImportBackup: (Uri, Boolean) -> Unit,
     onExportCsvAll: () -> Unit,
     onExportExcelAll: () -> Unit,
+    onClearCache: () -> Unit,
     onOpenPdfStudio: () -> Unit,
     onOpenSmartDelete: () -> Unit,
     onReplayTutorial: () -> Unit,
@@ -121,11 +131,35 @@ fun SettingsScreen(
 ) {
     val context = LocalContext.current
     var teamInput by remember(settings.defaultTeamName) { mutableStateOf(settings.defaultTeamName) }
+    var defaultPlayersInput by remember(settings.defaultPlayerNames) {
+        mutableStateOf(settings.defaultPlayerNames.joinToString(", "))
+    }
     var newMapInput by remember { mutableStateOf("") }
     var pendingImportUri by remember { mutableStateOf<Uri?>(null) }
     var showScoringDialog by remember { mutableStateOf(false) }
     var showMapPresetsDialog by remember { mutableStateOf(false) }
     var showSlotsDialog by remember { mutableStateOf(false) }
+    var showOverlayUnlockDialog by remember { mutableStateOf(false) }
+    var overlayGranted by remember { mutableStateOf(LiveSessionCoordinator.canDrawOverlays(context)) }
+    var draftIsland by remember { mutableStateOf(settings.islandSettings) }
+    var isSlidingIsland by remember { mutableStateOf(false) }
+
+    LaunchedEffect(settings.islandSettings) {
+        if (!isSlidingIsland) {
+            draftIsland = settings.islandSettings
+        }
+    }
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                overlayGranted = LiveSessionCoordinator.canDrawOverlays(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     val logoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) onUpdateLogo(uri)
@@ -145,7 +179,9 @@ fun SettingsScreen(
         if (uri != null) pendingImportUri = uri
     }
     val overlayLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
-        if (LiveSessionCoordinator.canDrawOverlays(context)) {
+        val granted = LiveSessionCoordinator.canDrawOverlays(context)
+        overlayGranted = granted
+        if (granted) {
             onShowMessage("Overlay permission granted! Dynamic Island ready.")
         }
     }
@@ -213,6 +249,49 @@ fun SettingsScreen(
                         }
                         onShowMessage("Saved default team name")
                     }) { Text("Save") }
+                }
+                Text("Default Player Names (auto-fills new lobbies)", style = MaterialTheme.typography.labelMedium)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(
+                        value = defaultPlayersInput,
+                        onValueChange = { defaultPlayersInput = it },
+                        placeholder = { Text("Player1, Player2, Player3, Player4") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f).testTag("settings_default_players_input")
+                    )
+                    FilledTonalButton(
+                        onClick = {
+                            val parsed = defaultPlayersInput
+                                .split(",", ";", "\n")
+                                .map { it.trim() }
+                                .filter { it.isNotBlank() }
+                                .distinct()
+                                .take(8)
+                            onUpdateSettings { it.copy(defaultPlayerNames = parsed) }
+                            onShowMessage(
+                                if (parsed.isEmpty()) "Cleared default player names"
+                                else "Saved ${parsed.size} default player names"
+                            )
+                        },
+                        modifier = Modifier.testTag("settings_save_default_players_button")
+                    ) { Text("Save") }
+                }
+                if (settings.defaultPlayerNames.isNotEmpty()) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        settings.defaultPlayerNames.forEach { p ->
+                            InputChip(
+                                selected = false,
+                                onClick = {
+                                    val updated = settings.defaultPlayerNames.filterNot { it == p }
+                                    onUpdateSettings { it.copy(defaultPlayerNames = updated) }
+                                },
+                                label = { Text(p) },
+                                trailingIcon = {
+                                    Icon(Icons.Rounded.Close, contentDescription = "Remove $p", modifier = Modifier.size(14.dp))
+                                }
+                            )
+                        }
+                    }
                 }
                 Text("Free Fire Maps (Official + Custom)", style = MaterialTheme.typography.labelMedium)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -344,18 +423,37 @@ fun SettingsScreen(
 
         // ---- Dynamic Island / Live Pill Calibrator ----
         item {
-            val island = settings.islandSettings
+            val island = draftIsland
             SettingsCard(title = "Dynamic Island (Optional)", icon = Icons.Rounded.Layers) {
-                Text(
-                    "Optional floating pill near your camera cutout. The app works completely fine without overlay permission.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                // Live visual phone bezel preview around punch-hole cutout
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        "Optional floating pill near your camera cutout.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = if (overlayGranted) Color(0xFF15803D).copy(alpha = 0.14f)
+                        else MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.7f)
+                    ) {
+                        Text(
+                            if (overlayGranted) "Allowed" else "Permission Off",
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = if (overlayGranted) Color(0xFF15803D) else MaterialTheme.colorScheme.error
+                        )
+                    }
+                }
+                // Live visual phone bezel preview around punch-hole cutout (driven by local draft at 60fps)
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(104.dp)
+                        .height(112.dp)
                         .clip(RoundedCornerShape(20.dp))
                         .background(Color(0xFF141210))
                         .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(20.dp)),
@@ -372,16 +470,26 @@ fun SettingsScreen(
                     // Calibrated live pill preview
                     Box(
                         modifier = Modifier
-                            .offset(x = (island.offsetX * 0.35f).dp, y = island.offsetY.dp)
-                            .size(width = (island.pillWidthDp * 0.85f).dp, height = island.pillHeightDp.dp)
-                            .clip(RoundedCornerShape(island.cornerRadiusDp.dp))
-                            .background(Color.Black.copy(alpha = island.opacity))
-                            .border(1.dp, Color(0xFF4A3D32), RoundedCornerShape(island.cornerRadiusDp.dp)),
+                            .offset(
+                                x = (island.offsetX * 0.42f).coerceIn(-96f, 96f).dp,
+                                y = island.offsetY.coerceIn(0f, 58f).dp
+                            )
+                            .size(
+                                width = (island.pillWidthDp * 0.82f).coerceIn(96f, 220f).dp,
+                                height = island.pillHeightDp.coerceIn(24f, 54f).dp
+                            )
+                            .clip(RoundedCornerShape(island.cornerRadiusDp.coerceIn(6f, 32f).dp))
+                            .background(Color.Black.copy(alpha = island.opacity.coerceIn(0.45f, 1f)))
+                            .border(
+                                1.dp,
+                                Color(0xFF4A3D32),
+                                RoundedCornerShape(island.cornerRadiusDp.coerceIn(6f, 32f).dp)
+                            ),
                         contentAlignment = Alignment.Center
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                             Box(Modifier.size(6.dp).clip(CircleShape).background(Color(0xFFFF6D00)))
-                            Text("6PM • M3 • 42 pts", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                            Text("6PM • M3 • 42 pts", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                         }
                     }
                     Text(
@@ -392,63 +500,160 @@ fun SettingsScreen(
                     )
                 }
 
-                // 1-Tap Device Presets (OnePlus Nord CE 4 5G first!)
+                // 1-Tap Device Presets
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     IslandPreset.entries.filter { it != IslandPreset.CUSTOM }.forEach { preset ->
                         FilterChip(
                             selected = island.preset == preset,
                             onClick = {
-                                onUpdateSettings {
-                                    it.copy(
-                                        islandSettings = it.islandSettings.copy(
-                                            preset = preset,
-                                            offsetX = preset.offsetX,
-                                            offsetY = preset.offsetY,
-                                            pillWidthDp = preset.pillWidthDp,
-                                            pillHeightDp = preset.pillHeightDp,
-                                            cornerRadiusDp = preset.cornerRadiusDp
-                                        )
-                                    )
-                                }
+                                val next = draftIsland.copy(
+                                    preset = preset,
+                                    offsetX = preset.offsetX,
+                                    offsetY = preset.offsetY,
+                                    pillWidthDp = preset.pillWidthDp,
+                                    pillHeightDp = preset.pillHeightDp,
+                                    cornerRadiusDp = preset.cornerRadiusDp
+                                )
+                                draftIsland = next
+                                isSlidingIsland = false
+                                onCommitIsland(next)
                             },
                             label = { Text(preset.label, fontSize = 11.5.sp) }
                         )
                     }
                 }
 
-                LabeledSlider("Horizontal Offset X", "${island.offsetX.toInt()} dp", island.offsetX, -140f..140f) { v ->
-                    onUpdateSettings { it.copy(islandSettings = it.islandSettings.copy(offsetX = v, preset = IslandPreset.CUSTOM)) }
-                }
-                LabeledSlider("Vertical Offset Y", "${island.offsetY.toInt()} dp", island.offsetY, 0f..56f) { v ->
-                    onUpdateSettings { it.copy(islandSettings = it.islandSettings.copy(offsetY = v, preset = IslandPreset.CUSTOM)) }
-                }
-                LabeledSlider("Pill Width", "${island.pillWidthDp.toInt()} dp", island.pillWidthDp, 120f..260f) { v ->
-                    onUpdateSettings { it.copy(islandSettings = it.islandSettings.copy(pillWidthDp = v, preset = IslandPreset.CUSTOM)) }
-                }
-                LabeledSlider("Pill Height", "${island.pillHeightDp.toInt()} dp", island.pillHeightDp, 24f..54f) { v ->
-                    onUpdateSettings { it.copy(islandSettings = it.islandSettings.copy(pillHeightDp = v, preset = IslandPreset.CUSTOM)) }
-                }
-                LabeledSlider("Opacity", "${(island.opacity * 100).toInt()}%", island.opacity, 0.5f..1f) { v ->
-                    onUpdateSettings { it.copy(islandSettings = it.islandSettings.copy(opacity = v)) }
-                }
+                LabeledSlider(
+                    label = "Horizontal Offset X",
+                    valueText = "${island.offsetX.toInt()} dp",
+                    value = island.offsetX.coerceIn(-140f, 140f),
+                    range = -140f..140f,
+                    onValueChange = { v ->
+                        isSlidingIsland = true
+                        val next = draftIsland.copy(offsetX = v, preset = IslandPreset.CUSTOM)
+                        draftIsland = next
+                        onUpdateIslandLive(next)
+                    },
+                    onValueChangeFinished = {
+                        isSlidingIsland = false
+                        onCommitIsland(draftIsland)
+                    }
+                )
+                LabeledSlider(
+                    label = "Vertical Offset Y",
+                    valueText = "${island.offsetY.toInt()} dp",
+                    value = island.offsetY.coerceIn(0f, 56f),
+                    range = 0f..56f,
+                    onValueChange = { v ->
+                        isSlidingIsland = true
+                        val next = draftIsland.copy(offsetY = v, preset = IslandPreset.CUSTOM)
+                        draftIsland = next
+                        onUpdateIslandLive(next)
+                    },
+                    onValueChangeFinished = {
+                        isSlidingIsland = false
+                        onCommitIsland(draftIsland)
+                    }
+                )
+                LabeledSlider(
+                    label = "Pill Width",
+                    valueText = "${island.pillWidthDp.toInt()} dp",
+                    value = island.pillWidthDp.coerceIn(120f, 260f),
+                    range = 120f..260f,
+                    onValueChange = { v ->
+                        isSlidingIsland = true
+                        val next = draftIsland.copy(pillWidthDp = v, preset = IslandPreset.CUSTOM)
+                        draftIsland = next
+                        onUpdateIslandLive(next)
+                    },
+                    onValueChangeFinished = {
+                        isSlidingIsland = false
+                        onCommitIsland(draftIsland)
+                    }
+                )
+                LabeledSlider(
+                    label = "Pill Height",
+                    valueText = "${island.pillHeightDp.toInt()} dp",
+                    value = island.pillHeightDp.coerceIn(24f, 54f),
+                    range = 24f..54f,
+                    onValueChange = { v ->
+                        isSlidingIsland = true
+                        val next = draftIsland.copy(pillHeightDp = v, preset = IslandPreset.CUSTOM)
+                        draftIsland = next
+                        onUpdateIslandLive(next)
+                    },
+                    onValueChangeFinished = {
+                        isSlidingIsland = false
+                        onCommitIsland(draftIsland)
+                    }
+                )
+                LabeledSlider(
+                    label = "Corner Radius",
+                    valueText = "${island.cornerRadiusDp.toInt()} dp",
+                    value = island.cornerRadiusDp.coerceIn(8f, 32f),
+                    range = 8f..32f,
+                    onValueChange = { v ->
+                        isSlidingIsland = true
+                        val next = draftIsland.copy(cornerRadiusDp = v, preset = IslandPreset.CUSTOM)
+                        draftIsland = next
+                        onUpdateIslandLive(next)
+                    },
+                    onValueChangeFinished = {
+                        isSlidingIsland = false
+                        onCommitIsland(draftIsland)
+                    }
+                )
+                LabeledSlider(
+                    label = "Opacity",
+                    valueText = "${(island.opacity * 100).toInt()}%",
+                    value = island.opacity.coerceIn(0.5f, 1f),
+                    range = 0.5f..1f,
+                    onValueChange = { v ->
+                        isSlidingIsland = true
+                        val next = draftIsland.copy(opacity = v)
+                        draftIsland = next
+                        onUpdateIslandLive(next)
+                    },
+                    onValueChangeFinished = {
+                        isSlidingIsland = false
+                        onCommitIsland(draftIsland)
+                    }
+                )
                 SettingSwitchRow("Enable Dynamic Island Overlay", island.enabled) { v ->
-                    onUpdateSettings { it.copy(islandSettings = it.islandSettings.copy(enabled = v)) }
+                    val next = draftIsland.copy(enabled = v)
+                    draftIsland = next
+                    onCommitIsland(next)
                 }
                 SettingSwitchRow("Auto-dim pill while in-game", island.autoDimInGame) { v ->
-                    onUpdateSettings { it.copy(islandSettings = it.islandSettings.copy(autoDimInGame = v)) }
+                    val next = draftIsland.copy(autoDimInGame = v)
+                    draftIsland = next
+                    onCommitIsland(next)
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(
                         onClick = {
-                            val intent = Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${context.packageName}"))
-                            overlayLauncher.launch(intent)
+                            runCatching {
+                                overlayLauncher.launch(LiveSessionCoordinator.buildOverlayPermissionIntent(context))
+                            }.onFailure {
+                                LiveSessionCoordinator.openAppInfoSettings(context)
+                            }
                         },
-                        modifier = Modifier.weight(1f)
-                    ) { Text("Grant Overlay") }
+                        modifier = Modifier.weight(1f).testTag("settings_grant_overlay_button")
+                    ) { Text(if (overlayGranted) "Overlay Settings" else "Grant Overlay", maxLines = 1, softWrap = false) }
                     FilledTonalButton(
                         onClick = onTestOverlay,
                         modifier = Modifier.weight(1f).testTag("settings_test_island_button")
-                    ) { Text("Launch Pill") }
+                    ) { Text("Launch Pill", maxLines = 1, softWrap = false) }
+                }
+                if (!overlayGranted) {
+                    TextButton(
+                        onClick = { showOverlayUnlockDialog = true },
+                        modifier = Modifier.testTag("settings_overlay_unlock_guide_button")
+                    ) {
+                        Icon(Icons.Rounded.LockOpen, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Switch locked / greyed out? Unlock Guide", style = MaterialTheme.typography.labelMedium)
+                    }
                 }
             }
         }
@@ -484,9 +689,9 @@ fun SettingsScreen(
             }
         }
 
-        // ---- Persistent Storage Vault & Simplified Backup / Export Actions ----
+        // ---- Persistent Storage Vault & Distinct Backup / Export Actions ----
         item {
-            SettingsCard(title = "Vault Storage & Backups", icon = Icons.Rounded.CloudDone) {
+            SettingsCard(title = "Vault Storage & Backups", icon = VaultBackupIcons.VaultSafe) {
                 Text(storageHealth.displayPath, style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold))
                 Text(
                     "Used: $storageFormatted (${storageHealth.totalFilesCount} files) • Last save: $lastSavedText",
@@ -502,7 +707,7 @@ fun SettingsScreen(
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
                         modifier = Modifier.weight(1.22f)
                     ) {
-                        Icon(Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(14.dp))
+                        Icon(VaultBackupIcons.FloppyDiskPlus, contentDescription = null, modifier = Modifier.size(15.dp))
                         Spacer(Modifier.width(4.dp))
                         Text(
                             "Save Now",
@@ -517,7 +722,7 @@ fun SettingsScreen(
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
                         modifier = Modifier.weight(0.95f)
                     ) {
-                        Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(14.dp))
+                        Icon(VaultBackupIcons.VaultSafe, contentDescription = null, modifier = Modifier.size(15.dp))
                         Spacer(Modifier.width(4.dp))
                         Text(
                             "Folder",
@@ -532,7 +737,7 @@ fun SettingsScreen(
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
                         modifier = Modifier.weight(1f)
                     ) {
-                        Icon(Icons.Rounded.Restore, contentDescription = null, modifier = Modifier.size(14.dp))
+                        Icon(VaultBackupIcons.AutoSyncCloud, contentDescription = null, modifier = Modifier.size(15.dp))
                         Spacer(Modifier.width(4.dp))
                         Text(
                             "Restore",
@@ -545,9 +750,10 @@ fun SettingsScreen(
                 }
 
                 StorageActionHintRow(
-                    icon = Icons.Rounded.Upload,
-                    title = "Import Backup",
-                    hint = "Supports .json, .zip, and .xlsx backups",
+                    icon = VaultBackupIcons.ImportZip,
+                    accentColor = Color(0xFF0284C7),
+                    title = "Import Backup (.zip)",
+                    hint = "Restore from .zip, .json, or .xlsx archive",
                     buttonLabel = "Import",
                     testTag = "settings_import_button",
                     onClick = {
@@ -562,50 +768,83 @@ fun SettingsScreen(
                     }
                 )
                 StorageActionHintRow(
-                    icon = Icons.Rounded.TableChart,
-                    title = "Export to Excel",
-                    hint = "Saves directly as an Excel (.xlsx) spreadsheet with Summary, Lobbies & Matches",
-                    buttonLabel = ".XLSX",
-                    testTag = "settings_export_excel_button",
-                    onClick = onExportExcelAll
-                )
-                StorageActionHintRow(
-                    icon = Icons.Rounded.Download,
-                    title = "Backup (.zip)",
-                    hint = "Full vault folder backup including all match screenshots",
-                    buttonLabel = ".ZIP",
-                    testTag = "settings_export_zip_button",
-                    onClick = onExportBackupZip
-                )
-                StorageActionHintRow(
-                    icon = Icons.Rounded.Download,
+                    icon = VaultBackupIcons.ExportData,
+                    accentColor = Color(0xFFD97706),
                     title = "Export Data (.json)",
-                    hint = "Lightweight backup of lobbies, matches & settings (no images)",
+                    hint = "Lightweight export of lobbies, matches & settings",
                     buttonLabel = ".JSON",
                     testTag = "settings_export_json_button",
                     onClick = onExportBackupJson
                 )
                 StorageActionHintRow(
+                    icon = VaultBackupIcons.VaultSafe,
+                    accentColor = Color(0xFF0F766E),
+                    title = "Vault Storage",
+                    hint = "Pick or relink your secure Documents/FF_Scrim_Log folder",
+                    buttonLabel = "Vault",
+                    testTag = "settings_vault_storage_button",
+                    onClick = { folderPicker.launch(null) }
+                )
+                StorageActionHintRow(
+                    icon = VaultBackupIcons.AutoSyncCloud,
+                    accentColor = Color(0xFF4F46E5),
+                    title = "Auto-Backup / Sync",
+                    hint = "Sync latest index & match records to your vault folder now",
+                    buttonLabel = "Sync",
+                    testTag = "settings_auto_sync_button",
+                    onClick = onForceSave
+                )
+                StorageActionHintRow(
+                    icon = VaultBackupIcons.FloppyDiskPlus,
+                    accentColor = Color(0xFF6D28D9),
+                    title = "Manual Backup Create",
+                    hint = "Create full .zip archive including all match screenshots",
+                    buttonLabel = ".ZIP",
+                    testTag = "settings_export_zip_button",
+                    onClick = onExportBackupZip
+                )
+                StorageActionHintRow(
+                    icon = Icons.Rounded.GridOn,
+                    accentColor = Color(0xFF15803D),
+                    title = "Export to Excel",
+                    hint = "Spreadsheet (.xlsx) with Summary, Lobbies & Matches",
+                    buttonLabel = ".XLSX",
+                    testTag = "settings_export_excel_button",
+                    onClick = onExportExcelAll
+                )
+                StorageActionHintRow(
                     icon = Icons.Rounded.PictureAsPdf,
+                    accentColor = Color(0xFFBE123C),
                     title = "PDF Export Studio",
-                    hint = "Minimal match results with single team name, line graph & breakdown",
+                    hint = "Minimal match results with single team name & line graph",
                     buttonLabel = "PDF",
                     testTag = "settings_pdf_studio_button",
                     onClick = onOpenPdfStudio
                 )
                 StorageActionHintRow(
-                    icon = Icons.Rounded.TableChart,
+                    icon = Icons.Rounded.ViewAgenda,
+                    accentColor = Color(0xFF0E7490),
                     title = "Export CSV Table",
-                    hint = "Plain .csv rows compatible with Google Sheets & Excel",
+                    hint = "Plain .csv rows for Google Sheets & Excel",
                     buttonLabel = ".CSV",
                     testTag = "settings_export_csv_button",
                     onClick = onExportCsvAll
                 )
                 StorageActionHintRow(
+                    icon = VaultBackupIcons.BroomClean,
+                    accentColor = Color(0xFFEA580C),
+                    title = "Clear Cache",
+                    hint = "Sweep temporary exported PDF/PNG/ZIP cache files",
+                    buttonLabel = "Sweep",
+                    testTag = "settings_clear_cache_button",
+                    onClick = onClearCache
+                )
+                StorageActionHintRow(
                     icon = Icons.Rounded.AutoDelete,
-                    title = "Smart Delete",
+                    accentColor = MaterialTheme.colorScheme.error,
+                    title = "Smart Delete Scrims",
                     hint = "Safely remove empty, old, yearly, or all scrims (5s Undo included)",
-                    buttonLabel = "Clean",
+                    buttonLabel = "Delete",
                     testTag = "settings_smart_delete_button",
                     isDestructive = true,
                     onClick = onOpenSmartDelete
@@ -618,6 +857,7 @@ fun SettingsScreen(
             SettingsCard(title = "Help & Quick Tour", icon = Icons.Rounded.HelpOutline) {
                 StorageActionHintRow(
                     icon = Icons.Rounded.PlayCircleOutline,
+                    accentColor = MaterialTheme.colorScheme.primary,
                     title = "Replay Tutorial",
                     hint = "Walk through Calendar, Batch Scan, Vault Management, PDF Export & Dynamic Island",
                     buttonLabel = "Replay",
@@ -626,7 +866,81 @@ fun SettingsScreen(
                 )
             }
         }
+
+        // ---- Developer Details ----
+        item {
+            SettingsCard(title = "Developer Details", icon = Icons.Rounded.Code) {
+                DeveloperInfoRow(
+                    icon = Icons.Rounded.Person,
+                    accent = Color(0xFF0284C7),
+                    label = "Developed by",
+                    value = "Lokesh",
+                    onClick = null
+                )
+                DeveloperInfoRow(
+                    icon = Icons.Rounded.Email,
+                    accent = Color(0xFF15803D),
+                    label = "Email",
+                    value = "imlokesh7x@gmail.com",
+                    onClick = {
+                        runCatching {
+                            val intent = Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:imlokesh7x@gmail.com"))
+                            context.startActivity(intent)
+                        }.onFailure {
+                            onShowMessage("Email: imlokesh7x@gmail.com")
+                        }
+                    }
+                )
+                DeveloperInfoRow(
+                    icon = Icons.Rounded.CameraAlt,
+                    accent = Color(0xFFE1306C),
+                    label = "Instagram",
+                    value = "@lokesh_jaat_7",
+                    onClick = {
+                        runCatching {
+                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://instagram.com/lokesh_jaat_7"))
+                            context.startActivity(intent)
+                        }.onFailure {
+                            onShowMessage("Instagram: @lokesh_jaat_7")
+                        }
+                    }
+                )
+            }
+        }
         item { Spacer(Modifier.height(12.dp)) }
+    }
+
+    if (showOverlayUnlockDialog) {
+        AlertDialog(
+            onDismissRequest = { showOverlayUnlockDialog = false },
+            title = { Text("Unlock Display Over Other Apps") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Android 13+ locks overlay permission for apps installed outside the Play Store (\"Restricted settings\"). Follow these quick steps to unlock it:",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Text(
+                        "1. Tap \"Open App Info\" below.\n2. Tap the 3-dot menu (⋮) in the top-right corner.\n3. Tap \"Allow restricted settings\".\n4. Return here, tap \"Grant Overlay\", and toggle ON.",
+                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold)
+                    )
+                    Text(
+                        "Note: Dynamic Island is completely optional — FF ScrimLog works 100% without it.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showOverlayUnlockDialog = false
+                    LiveSessionCoordinator.openAppInfoSettings(context)
+                }) { Text("Open App Info") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showOverlayUnlockDialog = false }) { Text("Close") }
+            }
+        )
     }
 
     if (showSlotsDialog) {
@@ -733,14 +1047,20 @@ private fun LabeledSlider(
     valueText: String,
     value: Float,
     range: ClosedFloatingPointRange<Float>,
-    onValueChange: (Float) -> Unit
+    onValueChange: (Float) -> Unit,
+    onValueChangeFinished: () -> Unit = {}
 ) {
     Column {
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text(label, style = MaterialTheme.typography.labelMedium)
             Text(valueText, style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"), color = MaterialTheme.colorScheme.primary)
         }
-        Slider(value = value, onValueChange = onValueChange, valueRange = range)
+        Slider(
+            value = value,
+            onValueChange = onValueChange,
+            onValueChangeFinished = onValueChangeFinished,
+            valueRange = range
+        )
     }
 }
 
@@ -894,6 +1214,7 @@ private fun MapPresetsEditorDialog(
 @Composable
 private fun StorageActionHintRow(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
+    accentColor: Color,
     title: String,
     hint: String,
     buttonLabel: String,
@@ -901,7 +1222,7 @@ private fun StorageActionHintRow(
     isDestructive: Boolean = false,
     onClick: () -> Unit
 ) {
-    val accent = if (isDestructive) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
+    val accent = if (isDestructive) MaterialTheme.colorScheme.error else accentColor
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = if (isDestructive) MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f)
@@ -913,7 +1234,15 @@ private fun StorageActionHintRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(20.dp))
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(accent.copy(alpha = 0.14f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(21.dp))
+            }
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
                 Text(
                     title,
@@ -925,17 +1254,59 @@ private fun StorageActionHintRow(
             FilledTonalButton(
                 onClick = onClick,
                 shape = RoundedCornerShape(50),
-                colors = if (isDestructive) {
-                    androidx.compose.material3.ButtonDefaults.filledTonalButtonColors(
-                        containerColor = MaterialTheme.colorScheme.error.copy(alpha = 0.14f),
-                        contentColor = MaterialTheme.colorScheme.error
-                    )
-                } else {
-                    androidx.compose.material3.ButtonDefaults.filledTonalButtonColors()
-                },
+                colors = androidx.compose.material3.ButtonDefaults.filledTonalButtonColors(
+                    containerColor = accent.copy(alpha = 0.14f),
+                    contentColor = accent
+                ),
                 modifier = Modifier.testTag(testTag)
             ) {
                 Text(buttonLabel, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+            }
+        }
+    }
+}
+
+@Composable
+private fun DeveloperInfoRow(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    accent: Color,
+    label: String,
+    value: String,
+    onClick: (() -> Unit)?
+) {
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(
+                if (onClick != null) Modifier.clip(RoundedCornerShape(14.dp)).clickable(onClick = onClick)
+                else Modifier
+            )
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(accent.copy(alpha = 0.14f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(19.dp))
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(
+                    value,
+                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = if (onClick != null) accent else MaterialTheme.colorScheme.onSurface
+                )
             }
         }
     }

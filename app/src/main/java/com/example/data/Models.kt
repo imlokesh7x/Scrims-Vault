@@ -54,22 +54,20 @@ object FreeFireDefaults {
     )
 
     val REGION_PRESETS = listOf(
-        RegionPreset("India", "Asia/Kolkata", "₹", "INR"),
-        RegionPreset("Global", "UTC", "$", "USD"),
-        RegionPreset("SEA", "Asia/Singapore", "S$", "SGD"),
-        RegionPreset("Indonesia", "Asia/Jakarta", "Rp", "IDR"),
-        RegionPreset("Thailand", "Asia/Bangkok", "฿", "THB"),
-        RegionPreset("Brazil", "America/Sao_Paulo", "R$", "BRL"),
-        RegionPreset("Europe", "Europe/Berlin", "€", "EUR"),
-        RegionPreset("MENA", "Asia/Dubai", "AED ", "AED")
+        RegionPreset("India", "Asia/Kolkata"),
+        RegionPreset("Global", "UTC"),
+        RegionPreset("SEA", "Asia/Singapore"),
+        RegionPreset("Indonesia", "Asia/Jakarta"),
+        RegionPreset("Thailand", "Asia/Bangkok"),
+        RegionPreset("Brazil", "America/Sao_Paulo"),
+        RegionPreset("Europe", "Europe/Berlin"),
+        RegionPreset("MENA", "Asia/Dubai")
     )
 }
 
 data class RegionPreset(
     val regionName: String,
-    val timeZoneId: String,
-    val currencySymbol: String,
-    val currencyCode: String
+    val timeZoneId: String
 )
 
 data class DailyLobbySlotPreset(
@@ -197,6 +195,7 @@ data class AppSettings(
     val onboardingCompleted: Boolean = false,
     val tutorialSeen: Boolean = false,
     val defaultTeamName: String = "",
+    val defaultPlayerNames: List<String> = emptyList(),
     val teamLogoPath: String? = null,
     val recentTeamNames: List<String> = emptyList(),
     val customMaps: List<String> = emptyList(),
@@ -208,7 +207,6 @@ data class AppSettings(
     val accentPreset: AccentPreset = AccentPreset.DYNAMIC_MONET,
     val regionName: String = "India",
     val timeZoneId: String = java.util.TimeZone.getDefault().id,
-    val currencySymbol: String = "₹",
     val storageTreeUri: String? = null,
     val storageDisplayPath: String = "Internal Storage/Documents/FF_Scrim_Log",
     val lastAutoSaveMillis: Long = 0L,
@@ -240,15 +238,13 @@ data class ScrimLobby(
     val dateIso: String = LocalDate.now().format(DateTimeFormatter.ISO_LOCAL_DATE),
     val lobbyName: String,
     val teamName: String,
+    val playerNames: List<String> = emptyList(),
     val organizer: String = "",
     val slotNumber: String = "",
     val timeLabel: String = "6:00 PM",
     val plannedMatches: Int = 6,
     val lobbyAccentKey: String = "AUTO",
     val overallStanding: Int? = null,
-    val top4PrizeEligible: Boolean = false,
-    val entryFee: Double = 0.0,
-    val prizeWon: Double = 0.0,
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis(),
     val matches: List<ScrimMatch> = emptyList()
@@ -260,12 +256,10 @@ data class ScrimLobby(
     val booyahCount: Int get() = matches.count { it.rank == 1 }
     val podiumMatchCount: Int get() = matches.count { it.rank in 1..3 }
     val avgRank: Double get() = if (matches.isEmpty()) 0.0 else matches.map { it.rank }.average()
-    val netProfit: Double get() = prizeWon - entryFee
-    val isPrizeStanding: Boolean
-        get() = overallStanding != null && (overallStanding in 1..3 || (top4PrizeEligible && overallStanding == 4))
     val lastMatch: ScrimMatch? get() = matches.maxByOrNull { it.matchNumber }
     val displayRecordName: String
-        get() = ScoringAndAnalytics.formatLobbyRecordName(timeLabel, dateIso)
+        get() = lobbyName.trim().takeIf { it.isNotBlank() }
+            ?: ScoringAndAnalytics.formatLobbyRecordName(timeLabel, dateIso)
 }
 
 data class PeriodStats(
@@ -287,10 +281,6 @@ data class PeriodStats(
     val lobbyTop1Count: Int = 0,
     val lobbyTop2Count: Int = 0,
     val lobbyTop3Count: Int = 0,
-    val lobbyTop4PrizeCount: Int = 0,
-    val totalEntryFees: Double = 0.0,
-    val totalPrizeWon: Double = 0.0,
-    val netProfit: Double = 0.0,
     val logicalPerformanceScore: Double = 0.0,
     val mapsPlayed: List<String> = emptyList()
 )

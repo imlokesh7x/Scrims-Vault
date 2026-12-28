@@ -27,8 +27,6 @@ val PodiumSilver = Color(0xFF94A3B8)
 val PodiumSilverContainer = Color(0x3394A3B8)
 val PodiumBronze = Color(0xFFCD7F32)
 val PodiumBronzeContainer = Color(0x33CD7F32)
-val PodiumEmeraldBonus = Color(0xFF10B981)
-val PodiumEmeraldContainer = Color(0x2E10B981)
 
 val PerfHigh = Color(0xFF10B981)
 val PerfAverage = Color(0xFFF59E0B)

@@ -48,7 +48,6 @@ import com.example.data.ScrimLobby
 import com.example.data.ScrimMatch
 import com.example.ui.theme.PerfHigh
 import com.example.ui.theme.PodiumBronze
-import com.example.ui.theme.PodiumEmeraldBonus
 import com.example.ui.theme.PodiumGold
 import com.example.ui.theme.PodiumSilver
 import java.util.Locale
@@ -369,11 +368,10 @@ fun RankDistributionChart(
             )
             buckets.forEach { bucket ->
                 val color = when (bucket.label) {
-                    "#1" -> PodiumGold
-                    "#2" -> PodiumSilver
-                    "#3" -> PodiumBronze
-                    "#4" -> PodiumEmeraldBonus
-                    "#5–#10" -> MaterialTheme.colorScheme.secondary
+                    "#1 Booyah" -> PodiumGold
+                    "#2 Second" -> PodiumSilver
+                    "#3 Third" -> PodiumBronze
+                    "#4–#10" -> MaterialTheme.colorScheme.secondary
                     else -> MaterialTheme.colorScheme.outline
                 }
                 val fraction by animateFloatAsState(

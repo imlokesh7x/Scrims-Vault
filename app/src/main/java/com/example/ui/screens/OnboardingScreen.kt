@@ -4,7 +4,10 @@ import android.Manifest
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
-import android.provider.Settings
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.compose.runtime.DisposableEffect
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -145,6 +148,17 @@ fun OnboardingScreen(
         contract = ActivityResultContracts.StartActivityForResult()
     ) { overlayGranted = LiveSessionCoordinator.canDrawOverlays(context) }
 
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val obs = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                overlayGranted = LiveSessionCoordinator.canDrawOverlays(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(obs)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -234,12 +248,13 @@ fun OnboardingScreen(
                             }
                         },
                         onRequestOverlay = {
-                            val intent = Intent(
-                                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                                Uri.parse("package:${context.packageName}")
-                            )
-                            overlayLauncher.launch(intent)
-                        }
+                            runCatching {
+                                overlayLauncher.launch(LiveSessionCoordinator.buildOverlayPermissionIntent(context))
+                            }.onFailure {
+                                LiveSessionCoordinator.openAppInfoSettings(context)
+                            }
+                        },
+                        onOpenAppInfo = { LiveSessionCoordinator.openAppInfoSettings(context) }
                     )
                 }
             }
@@ -428,7 +443,7 @@ private fun RegionSetupOnboardingPage(
         }
 
         Text(
-            "Select your scrim region & currency",
+            "Select your scrim region",
             style = MaterialTheme.typography.titleSmall,
             color = MaterialTheme.colorScheme.onBackground
         )
@@ -440,7 +455,7 @@ private fun RegionSetupOnboardingPage(
                 FilterChip(
                     selected = selectedRegion.regionName == preset.regionName,
                     onClick = { onSelectRegion(preset) },
-                    label = { Text("${preset.regionName} (${preset.currencySymbol.trim()})") }
+                    label = { Text(preset.regionName) }
                 )
             }
         }
@@ -453,7 +468,6 @@ private fun RegionSetupOnboardingPage(
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Configured Defaults", style = MaterialTheme.typography.titleSmall)
                 DefaultInfoRow("Region", selectedRegion.regionName)
-                DefaultInfoRow("Currency Symbol", "${selectedRegion.currencySymbol.trim()} (${selectedRegion.currencyCode})")
                 DefaultInfoRow("Time Zone", selectedRegion.timeZoneId)
                 DefaultInfoRow("Default Lobby Timings", "3:00 PM • 6:00 PM • 9:00 PM (6 matches each)")
                 DefaultInfoRow("Scoring Preset", "Official 12-Team Free Fire (#1 = 12, Kill = 1)")
@@ -477,7 +491,8 @@ private fun TeamAndPermissionsOnboardingPage(
     onLinkFolder: () -> Unit,
     onRestore: () -> Unit,
     onRequestNotif: () -> Unit,
-    onRequestOverlay: () -> Unit
+    onRequestOverlay: () -> Unit,
+    onOpenAppInfo: () -> Unit
 ) {
     Column(
         modifier = Modifier
@@ -596,6 +611,14 @@ private fun TeamAndPermissionsOnboardingPage(
                     buttonTag = "onboarding_overlay_permission_button",
                     onRequest = onRequestOverlay
                 )
+                if (!overlayGranted) {
+                    TextButton(onClick = onOpenAppInfo) {
+                        Text(
+                            "Switch locked? Open App Info → ⋮ → Allow restricted settings",
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                    }
+                }
                 Text(
                     "Both Live Mode controls are optional. You can enable, skip, or customize them later in Settings.",
                     style = MaterialTheme.typography.labelSmall,

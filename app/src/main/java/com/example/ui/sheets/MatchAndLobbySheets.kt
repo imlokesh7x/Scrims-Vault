@@ -42,7 +42,6 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -91,9 +90,12 @@ fun LobbyEditorSheet(
     var organizer by remember { mutableStateOf(existingLobby?.organizer ?: "") }
     var slotNumber by remember { mutableStateOf(existingLobby?.slotNumber ?: "") }
     var standingText by remember { mutableStateOf(existingLobby?.overallStanding?.toString() ?: "") }
-    var top4Prize by remember { mutableStateOf(existingLobby?.top4PrizeEligible ?: false) }
-    var entryFeeText by remember { mutableStateOf(existingLobby?.entryFee?.takeIf { it > 0 }?.toString() ?: "") }
-    var prizeWonText by remember { mutableStateOf(existingLobby?.prizeWon?.takeIf { it > 0 }?.toString() ?: "") }
+    var playerNamesText by remember {
+        mutableStateOf(
+            (existingLobby?.playerNames?.takeIf { it.isNotEmpty() } ?: settings.defaultPlayerNames)
+                .joinToString(", ")
+        )
+    }
 
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
         Column(
@@ -162,29 +164,22 @@ fun LobbyEditorSheet(
                     modifier = Modifier.weight(0.7f)
                 )
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(
-                    value = standingText,
-                    onValueChange = { standingText = it.filter(Char::isDigit) },
-                    label = { Text("Standing (#1-12)") },
-                    singleLine = true,
-                    modifier = Modifier.weight(1f)
-                )
-                OutlinedTextField(
-                    value = entryFeeText,
-                    onValueChange = { entryFeeText = it },
-                    label = { Text("Entry (₹)") },
-                    singleLine = true,
-                    modifier = Modifier.weight(1f)
-                )
-                OutlinedTextField(
-                    value = prizeWonText,
-                    onValueChange = { prizeWonText = it },
-                    label = { Text("Prize (₹)") },
-                    singleLine = true,
-                    modifier = Modifier.weight(1f)
-                )
-            }
+            OutlinedTextField(
+                value = standingText,
+                onValueChange = { standingText = it.filter(Char::isDigit) },
+                label = { Text("Overall Standing (#1 Booyah, #2 Second, #3 Third... #12)") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+            OutlinedTextField(
+                value = playerNamesText,
+                onValueChange = { playerNamesText = it },
+                label = { Text("Player Names (comma separated)") },
+                placeholder = { Text("Player1, Player2, Player3, Player4") },
+                supportingText = { Text("Auto-filled from Default Player Names in Settings when available.") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth().testTag("lobby_sheet_players_input")
+            )
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -209,18 +204,16 @@ fun LobbyEditorSheet(
                     )
                 }
             }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text("Top 4 Prize Eligible (Emerald Bonus Badge)", style = MaterialTheme.typography.bodySmall)
-                Switch(checked = top4Prize, onCheckedChange = { top4Prize = it })
-            }
             Button(
                 onClick = {
                     val safeDate = runCatching { java.time.LocalDate.parse(dateIso.trim()).toString() }
                         .getOrDefault(defaultDateIso)
+                    val parsedPlayers = playerNamesText
+                        .split(",", ";", "\n")
+                        .map { it.trim() }
+                        .filter { it.isNotBlank() }
+                        .distinct()
+                        .take(8)
                     onSave(
                         ScrimLobby(
                             id = existingLobby?.id ?: UUID.randomUUID().toString(),
@@ -235,9 +228,7 @@ fun LobbyEditorSheet(
                             plannedMatches = plannedMatches,
                             lobbyAccentKey = accentKey,
                             overallStanding = standingText.toIntOrNull()?.coerceIn(1, 12),
-                            top4PrizeEligible = top4Prize,
-                            entryFee = entryFeeText.toDoubleOrNull() ?: 0.0,
-                            prizeWon = prizeWonText.toDoubleOrNull() ?: 0.0,
+                            playerNames = parsedPlayers,
                             createdAt = existingLobby?.createdAt ?: System.currentTimeMillis(),
                             updatedAt = System.currentTimeMillis(),
                             matches = existingLobby?.matches ?: emptyList()
@@ -715,18 +706,14 @@ fun QuickLogChooserSheet(
                 }
             }
 
-            val missingTimings = settings.dailySlots.filter { slot ->
-                slot.enabled && dayLobbies.none {
-                    it.timeLabel.equals(slot.timeLabel, ignoreCase = true) ||
-                        it.lobbyName.equals(ScoringAndAnalytics.formatLobbyRecordName(slot.timeLabel, dateIso), ignoreCase = true) ||
-                        it.lobbyName.equals(slot.lobbyTitle, ignoreCase = true)
-                }
-            }
-            if (missingTimings.isNotEmpty()) {
-                Text("Lobby Timings", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                missingTimings.forEach { timing ->
+            val enabledTimings = settings.dailySlots.filter { it.enabled }
+            if (enabledTimings.isNotEmpty()) {
+                Text("Start New Lobby by Timing", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                enabledTimings.forEach { timing ->
                     val pal = com.example.ui.theme.lobbyAccentPalette(timing.accentKey, timing.timeLabel)
-                    val recordLabel = ScoringAndAnalytics.formatLobbyRecordName(timing.timeLabel, dateIso)
+                    val existingCount = dayLobbies.count { it.timeLabel.equals(timing.timeLabel, ignoreCase = true) }
+                    val baseRecord = ScoringAndAnalytics.formatLobbyRecordName(timing.timeLabel, dateIso)
+                    val recordLabel = if (existingCount == 0) baseRecord else "$baseRecord #${existingCount + 1}"
                     OutlinedButton(
                         onClick = {
                             onDismiss()
@@ -745,7 +732,8 @@ fun QuickLogChooserSheet(
                                 color = pal.primary
                             )
                             Text(
-                                "${timing.matchCount} Matches • Creates & opens lobby for $dateCode",
+                                if (existingCount == 0) "${timing.matchCount} Matches • Creates & opens lobby for $dateCode"
+                                else "${timing.matchCount} Matches • Adds independent lobby #${existingCount + 1} for $dateCode",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )

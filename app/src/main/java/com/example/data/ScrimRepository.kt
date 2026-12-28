@@ -73,19 +73,30 @@ class ScrimRepository(
     }
 
     suspend fun updateSettings(transform: (AppSettings) -> AppSettings) {
-        val updated = transform(_settings.value)
-        _settings.value = updated
-        context.scrimPrefsDataStore.edit { prefs ->
-            prefs[settingsKey] = storageManager.settingsToJson(updated)
+        var latest = _settings.value
+        _settings.update { cur ->
+            transform(cur).also { latest = it }
         }
-        val savedAt = storageManager.syncMasterIndexAndSettings(_lobbies.value, updated)
-        val stamped = updated.copy(lastAutoSaveMillis = savedAt)
-        _settings.value = stamped
         context.scrimPrefsDataStore.edit { prefs ->
-            prefs[settingsKey] = storageManager.settingsToJson(stamped)
+            prefs[settingsKey] = storageManager.settingsToJson(latest)
         }
-        _storageHealth.value = storageManager.computeStorageHealth(stamped)
+        val savedAt = storageManager.syncMasterIndexAndSettings(_lobbies.value, latest)
+        _settings.update { cur -> cur.copy(lastAutoSaveMillis = savedAt) }
+        context.scrimPrefsDataStore.edit { prefs ->
+            prefs[settingsKey] = storageManager.settingsToJson(_settings.value)
+        }
+        _storageHealth.value = storageManager.computeStorageHealth(_settings.value)
         syncLiveSessionFromLobby()
+    }
+
+    /** Updates Dynamic Island config in-memory immediately (60fps slider drag, zero disk storm). */
+    fun updateIslandSettingsLive(island: DynamicIslandSettings) {
+        _settings.update { cur -> cur.copy(islandSettings = island) }
+    }
+
+    /** Persists Dynamic Island config once after the user lifts their finger from a slider/drag. */
+    suspend fun commitIslandSettings(island: DynamicIslandSettings) {
+        updateSettings { it.copy(islandSettings = island) }
     }
 
     suspend fun completeOnboarding(defaultTeamName: String, logoUri: Uri?) {
@@ -462,22 +473,34 @@ class ScrimRepository(
         return addedCount
     }
 
-    suspend fun ensureDailySlotLobby(dateIso: String, slot: DailyLobbySlotPreset): ScrimLobby {
-        val recordName = ScoringAndAnalytics.formatLobbyRecordName(slot.timeLabel, dateIso)
-        val existing = _lobbies.value.firstOrNull {
-            it.dateIso == dateIso && (it.timeLabel.equals(slot.timeLabel, ignoreCase = true) ||
-                it.lobbyName.equals(recordName, ignoreCase = true) ||
-                it.lobbyName.equals(slot.lobbyTitle, ignoreCase = true))
+    /**
+     * Always creates a FRESH, independent lobby record for the chosen date & timing.
+     * Supports multiple simultaneous entries/lineups for the same time slot (e.g.
+     * "3:00 PM/27 DEC", "3:00 PM/27 DEC #2", "3:00 PM/27 DEC #3").
+     */
+    suspend fun createFreshSlotLobby(dateIso: String, slot: DailyLobbySlotPreset): ScrimLobby {
+        val baseRecordName = ScoringAndAnalytics.formatLobbyRecordName(slot.timeLabel, dateIso)
+        val sameDayLobbies = _lobbies.value.filter { it.dateIso == dateIso }
+        val sameSlotCount = sameDayLobbies.count {
+            it.timeLabel.equals(slot.timeLabel, ignoreCase = true) ||
+                it.lobbyName.startsWith(baseRecordName, ignoreCase = true)
         }
-        if (existing != null) return existing
+        val nextName = if (sameSlotCount == 0) baseRecordName else "$baseRecordName #${sameSlotCount + 1}"
+        val usedColors = sameDayLobbies.map {
+            com.example.ui.theme.resolveLobbyAccentKey(it.lobbyAccentKey, it.timeLabel)
+        }.toSet()
+        val chosenAccent = if (slot.accentKey !in usedColors) slot.accentKey
+        else com.example.ui.theme.LobbyFrameColorKeys.firstOrNull { it !in usedColors } ?: slot.accentKey
+
         return createOrUpdateLobby(
             ScrimLobby(
                 dateIso = dateIso,
-                lobbyName = recordName,
+                lobbyName = nextName,
                 teamName = _settings.value.defaultTeamName.ifBlank { "My Squad" },
+                playerNames = _settings.value.defaultPlayerNames,
                 timeLabel = slot.timeLabel,
                 plannedMatches = slot.matchCount,
-                lobbyAccentKey = slot.accentKey
+                lobbyAccentKey = chosenAccent
             )
         )
     }
@@ -485,18 +508,21 @@ class ScrimRepository(
     suspend fun ensureAllDailySlotsForDate(dateIso: String): Int {
         var created = 0
         _settings.value.dailySlots.filter { it.enabled }.forEach { slot ->
-            val recordName = ScoringAndAnalytics.formatLobbyRecordName(slot.timeLabel, dateIso)
             val exists = _lobbies.value.any {
-                it.dateIso == dateIso && (it.timeLabel.equals(slot.timeLabel, ignoreCase = true) ||
-                    it.lobbyName.equals(recordName, ignoreCase = true) ||
-                    it.lobbyName.equals(slot.lobbyTitle, ignoreCase = true))
+                it.dateIso == dateIso && it.timeLabel.equals(slot.timeLabel, ignoreCase = true)
             }
             if (!exists) {
-                ensureDailySlotLobby(dateIso, slot)
+                createFreshSlotLobby(dateIso, slot)
                 created++
             }
         }
         return created
+    }
+
+    suspend fun clearCache(): Long {
+        val freed = storageManager.clearExportCache()
+        _storageHealth.value = storageManager.computeStorageHealth(_settings.value)
+        return freed
     }
 
     suspend fun exportBackupJsonFile(): File = storageManager.exportBackupJson(_lobbies.value, _settings.value)

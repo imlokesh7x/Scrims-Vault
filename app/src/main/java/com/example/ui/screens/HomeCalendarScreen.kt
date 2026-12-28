@@ -519,7 +519,6 @@ fun HomeCalendarScreen(
                                 SummaryMetricColumn("Kills", "${selectedDayStats.totalKills}", barText, barSub)
                                 SummaryMetricColumn("Booyahs", "${selectedDayStats.booyahCount}", PodiumGold, barSub)
                                 SummaryMetricColumn("Avg Rank", "#${"%.1f".format(Locale.ENGLISH, selectedDayStats.avgRank)}", barText, barSub)
-                                SummaryMetricColumn("Prize", ScoringAndAnalytics.formatCurrency(selectedDayStats.totalPrizeWon, settings.currencySymbol), barText, barSub)
                             }
                         }
                     }
@@ -539,7 +538,7 @@ fun HomeCalendarScreen(
                             it.lobbyName.equals(slot.lobbyTitle, ignoreCase = true)
                     }
                 }
-                if (missingSlots.isNotEmpty()) {
+                if (enabledSlots.isNotEmpty()) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -547,12 +546,14 @@ fun HomeCalendarScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                "Lobby Timings (6 Matches Each)",
+                                "Add Lobby by Timing",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
-                            TextButton(onClick = { onLoadAllSlotsForDate(selectedDateIso) }) {
-                                Text("Add All (${missingSlots.size})")
+                            if (missingSlots.isNotEmpty()) {
+                                TextButton(onClick = { onLoadAllSlotsForDate(selectedDateIso) }) {
+                                    Text("Add All (${missingSlots.size})")
+                                }
                             }
                         }
                         Row(
@@ -561,8 +562,16 @@ fun HomeCalendarScreen(
                                 .horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            missingSlots.forEach { slot ->
+                            enabledSlots.forEach { slot ->
                                 val pal = lobbyAccentPalette(slot.accentKey, slot.timeLabel)
+                                val existingCount = selectedDayLobbies.count {
+                                    it.timeLabel.equals(slot.timeLabel, ignoreCase = true)
+                                }
+                                val labelText = if (existingCount == 0) {
+                                    "${slot.timeLabel}/$dateCode"
+                                } else {
+                                    "${slot.timeLabel}/$dateCode #${existingCount + 1}"
+                                }
                                 Surface(
                                     shape = RoundedCornerShape(18.dp),
                                     color = pal.container,
@@ -579,12 +588,13 @@ fun HomeCalendarScreen(
                                         Box(Modifier.size(8.dp).clip(CircleShape).background(pal.primary))
                                         Column {
                                             Text(
-                                                "${slot.timeLabel}/$dateCode",
+                                                labelText,
                                                 style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
                                                 color = pal.primary
                                             )
                                             Text(
-                                                "${slot.matchCount} Matches",
+                                                if (existingCount == 0) "${slot.matchCount} Matches • New"
+                                                else "${slot.matchCount} Matches • + New entry",
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
@@ -821,7 +831,6 @@ fun LobbySummaryCard(
                     )
                     PodiumStandingBadge(
                         standing = lobby.overallStanding,
-                        top4PrizeEligible = lobby.top4PrizeEligible,
                         compact = true
                     )
                 }

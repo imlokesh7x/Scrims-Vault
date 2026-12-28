@@ -123,7 +123,13 @@ object ResultCardGenerator {
         }
 
         // Standing pill badge top right
-        val standTxt = lobby.overallStanding?.let { if (it == 1) "CHAMPION #1" else "STANDING #$it" } ?: "SCRIM CARD"
+        val standTxt = when (lobby.overallStanding) {
+            1 -> "#1 BOOYAH"
+            2 -> "#2 SECOND"
+            3 -> "#3 THIRD"
+            null -> "SCRIM CARD"
+            else -> "RANK #${lobby.overallStanding}"
+        }
         val badgeRect = RectF(width - 284f, 68f, width - 64f, 126f)
         canvas.drawRoundRect(badgeRect, 29f, 29f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = if (lobby.overallStanding == 1) goldInt else accentInt })
         val badgeTxt = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -214,12 +220,17 @@ object ResultCardGenerator {
             val rRect = RectF(64f, y, width - 64f, y + 64f)
             canvas.drawRoundRect(rRect, 18f, 18f, cardBg)
             val barCol = when (m.rank) {
-                1 -> goldInt; 2 -> Color.parseColor("#CBD5E1"); 3 -> Color.parseColor("#CD7F32"); 4 -> tealInt; else -> accentInt
+                1 -> goldInt; 2 -> Color.parseColor("#CBD5E1"); 3 -> Color.parseColor("#CD7F32"); else -> accentInt
             }
             canvas.drawRoundRect(RectF(64f, y + 10f, 74f, y + 54f), 4f, 4f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = barCol })
             canvas.drawText("M${m.matchNumber}", 94f, y + 41f, accentBold.apply { textSize = 24f })
             canvas.drawText(m.mapName, 174f, y + 41f, rowText)
-            val rankLabel = if (m.rank == 1) "#1 BOOYAH!" else "#${m.rank}"
+            val rankLabel = when (m.rank) {
+                1 -> "#1 Booyah"
+                2 -> "#2 Second"
+                3 -> "#3 Third"
+                else -> "#${m.rank}"
+            }
             canvas.drawText(rankLabel, 456f, y + 41f, Paint(rowText).apply {
                 color = barCol
                 typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
@@ -232,12 +243,10 @@ object ResultCardGenerator {
             y += 76f
         }
 
-        // Financial footer strip if set
+        // Clean footer (no currency / prize data)
         val footerY = height - 60f
-        val prizeStr = if (lobby.prizeWon > 0 || lobby.entryFee > 0) {
-            "Prize ${ScoringAndAnalytics.formatCurrency(lobby.prizeWon, settings.currencySymbol)} (Net ${ScoringAndAnalytics.formatCurrency(lobby.netProfit, settings.currencySymbol)})   •   "
-        } else ""
-        canvas.drawText("${prizeStr}Tracked offline with FF ScrimLog", 64f, footerY, Paint(subText).apply { textSize = 21f })
+        val squadStr = if (lobby.playerNames.isNotEmpty()) "${lobby.playerNames.joinToString(" • ")}   •   " else ""
+        canvas.drawText("${squadStr}Tracked offline with FF ScrimLog", 64f, footerY, Paint(subText).apply { textSize = 21f })
 
         val dir = File(context.cacheDir, "exports").apply { mkdirs() }
         val file = File(dir, "FF_ScrimLog_${ScoringAndAnalytics.sanitizeFolderName(lobby.lobbyName)}.png")

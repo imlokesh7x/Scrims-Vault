@@ -67,8 +67,6 @@ import com.example.ui.theme.PerfHigh
 import com.example.ui.theme.PerfLow
 import com.example.ui.theme.PodiumBronze
 import com.example.ui.theme.PodiumBronzeContainer
-import com.example.ui.theme.PodiumEmeraldBonus
-import com.example.ui.theme.PodiumEmeraldContainer
 import com.example.ui.theme.PodiumGold
 import com.example.ui.theme.PodiumGoldContainer
 import com.example.ui.theme.PodiumSilver
@@ -123,15 +121,13 @@ fun AnimatedDecimalCounter(
 @Composable
 fun PodiumStandingBadge(
     standing: Int?,
-    top4PrizeEligible: Boolean = false,
     compact: Boolean = false
 ) {
     if (standing == null) return
-    val (bg, fg, label) = when {
-        standing == 1 -> Triple(PodiumGoldContainer, PodiumGold, if (compact) "#1" else "#1 Gold")
-        standing == 2 -> Triple(PodiumSilverContainer, PodiumSilver, if (compact) "#2" else "#2 Silver")
-        standing == 3 -> Triple(PodiumBronzeContainer, PodiumBronze, if (compact) "#3" else "#3 Bronze")
-        standing == 4 && top4PrizeEligible -> Triple(PodiumEmeraldContainer, PodiumEmeraldBonus, if (compact) "#4 ★" else "#4 Bonus Prize")
+    val (bg, fg, label) = when (standing) {
+        1 -> Triple(PodiumGoldContainer, PodiumGold, if (compact) "#1" else "#1 Booyah")
+        2 -> Triple(PodiumSilverContainer, PodiumSilver, if (compact) "#2" else "#2 Second")
+        3 -> Triple(PodiumBronzeContainer, PodiumBronze, if (compact) "#3" else "#3 Third")
         else -> Triple(MaterialTheme.colorScheme.surfaceContainerHighest, MaterialTheme.colorScheme.onSurfaceVariant, "#$standing")
     }
     Surface(
@@ -144,7 +140,7 @@ fun PodiumStandingBadge(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            if (standing in 1..3 || (standing == 4 && top4PrizeEligible)) {
+            if (standing in 1..3) {
                 Icon(
                     imageVector = Icons.Rounded.EmojiEvents,
                     contentDescription = null,

@@ -89,9 +89,13 @@ import com.example.ui.components.MapChipBadge
 import com.example.ui.components.PerformanceRingGauge
 import com.example.ui.components.PodiumStandingBadge
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Person
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.material3.AssistChip
 import com.example.ui.theme.LobbyFrameColorKeys
 import com.example.ui.theme.PodiumBronze
-import com.example.ui.theme.PodiumEmeraldBonus
 import com.example.ui.theme.PodiumGold
 import com.example.ui.theme.PodiumSilver
 import com.example.ui.theme.lobbyAccentPalette
@@ -99,6 +103,7 @@ import com.example.ui.theme.resolveLobbyAccentKey
 import java.io.File
 import java.util.Locale
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun LobbyDetailScreen(
     lobby: ScrimLobby,
@@ -108,6 +113,7 @@ fun LobbyDetailScreen(
     onBack: () -> Unit,
     onEditLobby: () -> Unit,
     onChangeLobbyAccent: (String) -> Unit,
+    onUpdatePlayerNames: (List<String>) -> Unit,
     onDeleteLobby: () -> Unit,
     onMoveLobbyDate: (String) -> Unit,
     onToggleLive: () -> Unit,
@@ -129,6 +135,11 @@ fun LobbyDetailScreen(
     var lightboxMatch by remember { mutableStateOf<ScrimMatch?>(null) }
     var showMoveDialog by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
+    var playerNamesInput by remember(lobby.id, lobby.playerNames) {
+        mutableStateOf(
+            lobby.playerNames.joinToString(", ")
+        )
+    }
 
     val pal = lobbyAccentPalette(lobby.lobbyAccentKey, lobby.timeLabel)
     val logicalScore = remember(lobby.matches, settings.scoring) {
@@ -219,7 +230,7 @@ fun LobbyDetailScreen(
                                     Text(meta, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                             }
-                            PodiumStandingBadge(standing = lobby.overallStanding, top4PrizeEligible = lobby.top4PrizeEligible)
+                            PodiumStandingBadge(standing = lobby.overallStanding)
                         }
 
                         // Points Hero + Animated Performance Ring Gauge
@@ -329,6 +340,115 @@ fun LobbyDetailScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
 
+                        // Player Names Editor (directly below Batch Scan Screenshots)
+                        Surface(
+                            shape = RoundedCornerShape(18.dp),
+                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.65f),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .border(1.dp, pal.border.copy(alpha = 0.55f), RoundedCornerShape(18.dp))
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.Person,
+                                            contentDescription = null,
+                                            tint = pal.primary,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Text(
+                                            "Player Names",
+                                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                            color = pal.primary
+                                        )
+                                    }
+                                    if (settings.defaultPlayerNames.isNotEmpty()) {
+                                        AssistChip(
+                                            onClick = {
+                                                playerNamesInput = settings.defaultPlayerNames.joinToString(", ")
+                                                onUpdatePlayerNames(settings.defaultPlayerNames)
+                                                onShowMessage("Loaded default squad players")
+                                            },
+                                            label = { Text("Use Defaults", style = MaterialTheme.typography.labelSmall) },
+                                            modifier = Modifier.testTag("lobby_use_default_players_chip")
+                                        )
+                                    }
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    OutlinedTextField(
+                                        value = playerNamesInput,
+                                        onValueChange = { playerNamesInput = it },
+                                        placeholder = { Text("Player1, Player2, Player3, Player4") },
+                                        singleLine = true,
+                                        textStyle = MaterialTheme.typography.bodySmall,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("lobby_player_names_input")
+                                    )
+                                    FilledTonalButton(
+                                        onClick = {
+                                            val parsed = playerNamesInput
+                                                .split(",", ";", "\n")
+                                                .map { it.trim() }
+                                                .filter { it.isNotBlank() }
+                                                .distinct()
+                                                .take(8)
+                                            onUpdatePlayerNames(parsed)
+                                            onShowMessage(
+                                                if (parsed.isEmpty()) "Cleared player names for this lobby"
+                                                else "Saved ${parsed.size} player names"
+                                            )
+                                        },
+                                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                                        modifier = Modifier.testTag("lobby_save_players_button")
+                                    ) {
+                                        Text("Save", maxLines = 1, softWrap = false)
+                                    }
+                                }
+                                if (lobby.playerNames.isNotEmpty()) {
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        lobby.playerNames.forEach { player ->
+                                            Surface(
+                                                color = pal.badgeBg,
+                                                shape = RoundedCornerShape(50)
+                                            ) {
+                                                Text(
+                                                    player,
+                                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
+                                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                                    color = pal.primary
+                                                )
+                                            }
+                                        }
+                                    }
+                                } else if (settings.defaultPlayerNames.isEmpty()) {
+                                    Text(
+                                        "Tip: Set Default Player Names in Settings so they auto-fill on new lobbies.",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontStyle = FontStyle.Italic),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+
                         // Unique per-lobby frame color picker (no duplicate AUTO swatch!)
                         val activeColorKey = resolveLobbyAccentKey(lobby.lobbyAccentKey, lobby.timeLabel)
                         Row(
@@ -378,22 +498,6 @@ fun LobbyDetailScreen(
                             }
                         }
 
-                        if (lobby.entryFee > 0 || lobby.prizeWon > 0) {
-                            Surface(
-                                shape = RoundedCornerShape(14.dp),
-                                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.6f),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Text("Entry ${ScoringAndAnalytics.formatCurrency(lobby.entryFee, settings.currencySymbol)}", style = MaterialTheme.typography.labelSmall)
-                                    Text("Prize ${ScoringAndAnalytics.formatCurrency(lobby.prizeWon, settings.currencySymbol)}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.secondary)
-                                    Text("Net ${ScoringAndAnalytics.formatCurrency(lobby.netProfit, settings.currencySymbol)}", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold))
-                                }
-                            }
-                        }
                     }
                 }
             }
@@ -605,7 +709,6 @@ private fun MatchDetailCard(
         1 -> PodiumGold
         2 -> PodiumSilver
         3 -> PodiumBronze
-        4 -> PodiumEmeraldBonus
         else -> accentColor
     }
 
@@ -614,7 +717,7 @@ private fun MatchDetailCard(
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         modifier = Modifier
             .fillMaxWidth()
-            .border(1.dp, rankAccent.copy(alpha = if (match.rank <= 4) 0.55f else 0.2f), RoundedCornerShape(24.dp))
+            .border(1.dp, rankAccent.copy(alpha = if (match.rank <= 3) 0.55f else 0.2f), RoundedCornerShape(24.dp))
     ) {
         Row(modifier = Modifier.fillMaxWidth()) {
             // Framed left rank stripe
@@ -655,7 +758,13 @@ private fun MatchDetailCard(
                 }
 
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    StatMiniPill(if (match.rank == 1) "#1 BOOYAH" else "Rank #${match.rank}", rankAccent)
+                    val rankLabel = when (match.rank) {
+                        1 -> "#1 BOOYAH"
+                        2 -> "#2 SECOND"
+                        3 -> "#3 THIRD"
+                        else -> "Rank #${match.rank}"
+                    }
+                    StatMiniPill(rankLabel, rankAccent)
                     StatMiniPill("${match.kills} Kills", MaterialTheme.colorScheme.onSurface)
                     StatMiniPill("${match.placementPoints}P + ${match.killPoints}K", MaterialTheme.colorScheme.onSurfaceVariant)
                 }

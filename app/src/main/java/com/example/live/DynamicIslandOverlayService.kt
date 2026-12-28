@@ -47,7 +47,13 @@ class DynamicIslandOverlayService : Service() {
     private var expandedView: LinearLayout? = null
     private var layoutParams: WindowManager.LayoutParams? = null
     private var isExpanded = false
+    private var isDragging = false
     private var lastTapMillis = 0L
+    private var lastWidthDp = -1f
+    private var lastHeightDp = -1f
+    private var lastCornerDp = -1f
+    private var lastParamsX = Int.MIN_VALUE
+    private var lastParamsY = Int.MIN_VALUE
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var observerJob: Job? = null
@@ -365,6 +371,11 @@ class DynamicIslandOverlayService : Service() {
             WindowManager.LayoutParams.TYPE_PHONE
         }
 
+        val dm = resources.displayMetrics
+        val initHalfScreen = (dm.widthPixels / 2) - (dp(islandCfg.pillWidthDp) / 2)
+        val initMaxX = initHalfScreen.coerceAtLeast(0)
+        val initMaxY = (dm.heightPixels - dp(islandCfg.pillHeightDp) - dp(24f)).coerceAtLeast(0)
+
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -373,9 +384,11 @@ class DynamicIslandOverlayService : Service() {
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-            x = dp(islandCfg.offsetX)
-            y = dp(islandCfg.offsetY)
+            x = dp(islandCfg.offsetX).coerceIn(-initMaxX, initMaxX)
+            y = dp(islandCfg.offsetY).coerceIn(0, initMaxY)
         }
+        lastParamsX = params.x
+        lastParamsY = params.y
 
         // Drag / Tap / Double-Tap gesture listener on collapsed pill
         var startX = 0
@@ -391,6 +404,7 @@ class DynamicIslandOverlayService : Service() {
                     touchX = event.rawX
                     touchY = event.rawY
                     moved = false
+                    isDragging = false
                     true
                 }
                 MotionEvent.ACTION_MOVE -> {
@@ -398,27 +412,40 @@ class DynamicIslandOverlayService : Service() {
                     val dy = (event.rawY - touchY).toInt()
                     if (abs(dx) > dp(4f) || abs(dy) > dp(4f)) {
                         moved = true
-                        params.x = startX + dx
-                        params.y = (startY + dy).coerceAtLeast(0)
-                        runCatching { windowManager?.updateViewLayout(root, params) }
+                        isDragging = true
+                        val metrics = resources.displayMetrics
+                        val curMaxX = ((metrics.widthPixels - pill.width.coerceAtLeast(dp(80f))) / 2).coerceAtLeast(0)
+                        val curMaxY = (metrics.heightPixels - pill.height.coerceAtLeast(dp(28f)) - dp(12f)).coerceAtLeast(0)
+                        val nextX = (startX + dx).coerceIn(-curMaxX, curMaxX)
+                        val nextY = (startY + dy).coerceIn(0, curMaxY)
+                        if (nextX != params.x || nextY != params.y) {
+                            params.x = nextX
+                            params.y = nextY
+                            lastParamsX = nextX
+                            lastParamsY = nextY
+                            if (root.isAttachedToWindow) {
+                                runCatching { windowManager?.updateViewLayout(root, params) }
+                            }
+                        }
                     }
                     true
                 }
-                MotionEvent.ACTION_UP -> {
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     if (moved) {
-                        val density = resources.displayMetrics.density
+                        val density = resources.displayMetrics.density.coerceAtLeast(1f)
+                        val savedOffsetX = (params.x / density).coerceIn(-160f, 160f)
+                        val savedOffsetY = (params.y / density).coerceIn(0f, 200f)
+                        val updatedIsland = app.repository.settings.value.islandSettings.copy(
+                            preset = IslandPreset.CUSTOM,
+                            offsetX = savedOffsetX,
+                            offsetY = savedOffsetY
+                        )
+                        app.repository.updateIslandSettingsLive(updatedIsland)
                         serviceScope.launch {
-                            app.repository.updateSettings { s ->
-                                s.copy(
-                                    islandSettings = s.islandSettings.copy(
-                                        preset = IslandPreset.CUSTOM,
-                                        offsetX = params.x / density,
-                                        offsetY = params.y / density
-                                    )
-                                )
-                            }
+                            app.repository.commitIslandSettings(updatedIsland)
                         }
-                    } else {
+                        isDragging = false
+                    } else if (event.action == MotionEvent.ACTION_UP) {
                         val now = SystemClock.uptimeMillis()
                         if (now - lastTapMillis < 300L) {
                             // Double-tap temporarily hides pill for 60 seconds
@@ -555,14 +582,37 @@ class DynamicIslandOverlayService : Service() {
         expCalcText?.text = "+$draftPts pts"
         expSaveBtn?.text = "Save M$nextMatch"
 
-        pill.minimumWidth = dp(cfg.pillWidthDp)
-        pill.minimumHeight = dp(cfg.pillHeightDp)
-        pill.alpha = if (cfg.autoDimInGame && !isExpanded) (cfg.opacity * 0.85f).coerceIn(0.45f, 1f) else cfg.opacity
-        (pill.background as? GradientDrawable)?.cornerRadius = dp(cfg.cornerRadiusDp).toFloat()
+        if (lastWidthDp != cfg.pillWidthDp || lastHeightDp != cfg.pillHeightDp) {
+            lastWidthDp = cfg.pillWidthDp
+            lastHeightDp = cfg.pillHeightDp
+            pill.minimumWidth = dp(cfg.pillWidthDp.coerceIn(100f, 320f))
+            pill.minimumHeight = dp(cfg.pillHeightDp.coerceIn(24f, 64f))
+            pill.requestLayout()
+        }
+        pill.alpha = if (cfg.autoDimInGame && !isExpanded) (cfg.opacity * 0.85f).coerceIn(0.45f, 1f) else cfg.opacity.coerceIn(0.4f, 1f)
+        if (lastCornerDp != cfg.cornerRadiusDp) {
+            lastCornerDp = cfg.cornerRadiusDp
+            (pill.background as? GradientDrawable)?.cornerRadius = dp(cfg.cornerRadiusDp.coerceIn(8f, 32f)).toFloat()
+        }
 
-        params.x = dp(cfg.offsetX)
-        params.y = dp(cfg.offsetY)
-        runCatching { windowManager?.updateViewLayout(root, params) }
+        if (!isDragging) {
+            val metrics = resources.displayMetrics
+            val safePillW = dp(cfg.pillWidthDp.coerceIn(100f, 320f))
+            val safePillH = dp(cfg.pillHeightDp.coerceIn(24f, 64f))
+            val maxX = ((metrics.widthPixels - safePillW) / 2).coerceAtLeast(0)
+            val maxY = (metrics.heightPixels - safePillH - dp(12f)).coerceAtLeast(0)
+            val nextX = dp(cfg.offsetX).coerceIn(-maxX, maxX)
+            val nextY = dp(cfg.offsetY).coerceIn(0, maxY)
+            if (nextX != lastParamsX || nextY != lastParamsY) {
+                params.x = nextX
+                params.y = nextY
+                lastParamsX = nextX
+                lastParamsY = nextY
+                if (root.isAttachedToWindow) {
+                    runCatching { windowManager?.updateViewLayout(root, params) }
+                }
+            }
+        }
     }
 
     companion object {

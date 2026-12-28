@@ -55,13 +55,6 @@ object ScoringAndAnalytics {
         return "$cleanTime/${formatLobbyDateCode(dateIso)}"
     }
 
-    fun formatCurrency(amount: Double, symbol: String = "₹"): String {
-        return if (amount % 1.0 == 0.0) {
-            "$symbol${amount.toLong()}"
-        } else {
-            "$symbol%.2f".format(Locale.ENGLISH, amount)
-        }
-    }
 
     fun computeLogicalScore(
         matches: List<ScrimMatch>,
@@ -100,10 +93,6 @@ object ScoringAndAnalytics {
         val avgRank = if (matchCount > 0) allMatches.map { it.rank }.average() else 0.0
         val booyahRate = if (matchCount > 0) booyahs.toDouble() * 100.0 / matchCount else 0.0
         val podiumRate = if (matchCount > 0) podiumMatches.toDouble() * 100.0 / matchCount else 0.0
-
-        val totalFees = lobbies.sumOf { it.entryFee }
-        val totalPrize = lobbies.sumOf { it.prizeWon }
-
         return PeriodStats(
             label = label,
             lobbyCount = lobbies.size,
@@ -123,10 +112,6 @@ object ScoringAndAnalytics {
             lobbyTop1Count = lobbies.count { it.overallStanding == 1 },
             lobbyTop2Count = lobbies.count { it.overallStanding == 2 },
             lobbyTop3Count = lobbies.count { it.overallStanding == 3 },
-            lobbyTop4PrizeCount = lobbies.count { it.overallStanding == 4 && it.top4PrizeEligible },
-            totalEntryFees = totalFees,
-            totalPrizeWon = totalPrize,
-            netProfit = totalPrize - totalFees,
             logicalPerformanceScore = computeLogicalScore(allMatches, config),
             mapsPlayed = allMatches.map { it.mapName }.distinct()
         )
@@ -168,11 +153,10 @@ object ScoringAndAnalytics {
     fun computeRankDistribution(lobbies: List<ScrimLobby>): List<RankBucketStat> {
         val pairs = lobbies.flatMap { lobby -> lobby.matches.map { lobby to it } }
         val specs = listOf(
-            "#1" to (1..1),
-            "#2" to (2..2),
-            "#3" to (3..3),
-            "#4" to (4..4),
-            "#5–#10" to (5..10),
+            "#1 Booyah" to (1..1),
+            "#2 Second" to (2..2),
+            "#3 Third" to (3..3),
+            "#4–#10" to (4..10),
             "#11–#12" to (11..12)
         )
         return specs.map { (label, range) ->
@@ -279,11 +263,17 @@ object ScoringAndAnalytics {
         appendLine("Placement Pts: *${lobby.totalPlacementPoints}* | Kill Pts: *${lobby.totalKillPoints}*")
         appendLine("Total Points: *${lobby.totalPoints} pts*")
         appendLine("Booyahs: *${lobby.booyahCount}* | Avg Rank: *${"%.1f".format(Locale.ENGLISH, lobby.avgRank)}*")
-        if (lobby.overallStanding != null) {
-            appendLine("Final Standing: *#${lobby.overallStanding}*")
+        if (lobby.playerNames.isNotEmpty()) {
+            appendLine("Squad: ${lobby.playerNames.joinToString(", ")}")
         }
-        if (lobby.prizeWon > 0 || lobby.entryFee > 0) {
-            appendLine("Entry: ${formatCurrency(lobby.entryFee)} | Prize: ${formatCurrency(lobby.prizeWon)} | Net: *${formatCurrency(lobby.netProfit)}*")
+        if (lobby.overallStanding != null) {
+            val standLabel = when (lobby.overallStanding) {
+                1 -> "#1 Booyah"
+                2 -> "#2 Second"
+                3 -> "#3 Third"
+                else -> "#${lobby.overallStanding}"
+            }
+            appendLine("Final Standing: *$standLabel*")
         }
         val score = computeLogicalScore(lobby.matches, config)
         appendLine("Performance Index: *${"%.1f".format(Locale.ENGLISH, score)}/100*")
@@ -309,9 +299,6 @@ object ScoringAndAnalytics {
         appendLine("──────────────────")
         appendLine("Total Kills: *${stats.totalKills}* | Total Points: *${stats.totalPoints}*")
         appendLine("Booyahs: *${stats.booyahCount}* | Index: *${"%.1f".format(Locale.ENGLISH, stats.logicalPerformanceScore)}/100*")
-        if (stats.totalPrizeWon > 0 || stats.totalEntryFees > 0) {
-            appendLine("Prize Won: ${formatCurrency(stats.totalPrizeWon)} | Net: *${formatCurrency(stats.netProfit)}*")
-        }
         appendLine("_Tracked offline with FF ScrimLog_")
     }
 }
