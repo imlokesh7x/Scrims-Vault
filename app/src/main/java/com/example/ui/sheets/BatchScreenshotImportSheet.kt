@@ -70,25 +70,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.rememberAsyncImagePainter
 import com.example.data.AppSettings
+import com.example.data.BatchDraftMatch
 import com.example.data.OfflineMatchOcrParser
 import com.example.data.ScrimLobby
 import kotlinx.coroutines.launch
-import java.util.UUID
-
-data class BatchDraftMatch(
-    val key: String = UUID.randomUUID().toString(),
-    val matchNumber: Int,
-    val imageUri: Uri,
-    val mapName: String,
-    val rank: Int,
-    val kills: Int,
-    val confidence: String,
-    val rawSnippet: String,
-    val detectedRank: Boolean,
-    val detectedKills: Boolean,
-    val killsBreakdown: String = "",
-    val detectionNote: String = ""
-)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable

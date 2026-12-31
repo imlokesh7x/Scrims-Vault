@@ -35,7 +35,10 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 
@@ -54,10 +57,13 @@ class DynamicIslandOverlayService : Service() {
     private var lastCornerDp = -1f
     private var lastParamsX = Int.MIN_VALUE
     private var lastParamsY = Int.MIN_VALUE
+    private var lastOpacity = -1f
+    private var lastScheduledHideUntil = 0L
+    private var cachedLogoBitmap: Bitmap? = null
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var observerJob: Job? = null
-    private var autoHideCheckJob: Job? = null
+    private var autoHideJob: Job? = null
 
     private var pillStatusDot: View? = null
     private var pillLabelText: TextView? = null
@@ -72,6 +78,9 @@ class DynamicIslandOverlayService : Service() {
     override fun onCreate() {
         super.onCreate()
         ensureChannel()
+        cachedLogoBitmap = runCatching {
+            BitmapFactory.decodeResource(resources, com.example.R.drawable.ff_scrimlog_logo)
+        }.getOrNull()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -98,33 +107,43 @@ class DynamicIslandOverlayService : Service() {
                     app.repository.liveSession,
                     app.repository.settings
                 ) { live, settings -> Triple(live, settings.islandSettings, settings.scoring) }
+                    .distinctUntilChanged()
                     .collect { (live, islandSettings, scoring) ->
                         renderState(live, islandSettings, scoring)
+                        scheduleAutoHideIfNeeded(live.islandHiddenUntilMillis)
                     }
-            }
-        }
-
-        if (autoHideCheckJob == null) {
-            autoHideCheckJob = serviceScope.launch {
-                while (true) {
-                    delay(2000L)
-                    val hideUntil = app.repository.liveSession.value.islandHiddenUntilMillis
-                    rootContainer?.visibility = if (hideUntil > System.currentTimeMillis()) View.GONE else View.VISIBLE
-                }
             }
         }
 
         return START_STICKY
     }
 
+    private fun scheduleAutoHideIfNeeded(hideUntilMillis: Long) {
+        if (hideUntilMillis == lastScheduledHideUntil) return
+        lastScheduledHideUntil = hideUntilMillis
+        autoHideJob?.cancel()
+        val remaining = hideUntilMillis - System.currentTimeMillis()
+        if (remaining > 0L) {
+            rootContainer?.visibility = View.GONE
+            autoHideJob = serviceScope.launch {
+                delay(remaining)
+                rootContainer?.visibility = View.VISIBLE
+            }
+        } else {
+            rootContainer?.visibility = View.VISIBLE
+        }
+    }
+
     override fun onDestroy() {
         observerJob?.cancel()
-        autoHideCheckJob?.cancel()
+        autoHideJob?.cancel()
         serviceScope.cancel()
         runCatching {
             rootContainer?.let { windowManager?.removeView(it) }
         }
         rootContainer = null
+        cachedLogoBitmap?.recycle()
+        cachedLogoBitmap = null
         (application as ScrimVaultApp).repository.setIslandActiveFlag(false)
         super.onDestroy()
     }
@@ -146,12 +165,9 @@ class DynamicIslandOverlayService : Service() {
     }
 
     private fun buildMinimalNotification(): Notification {
-        val logoBitmap = runCatching {
-            android.graphics.BitmapFactory.decodeResource(resources, com.example.R.drawable.ff_scrimlog_logo)
-        }.getOrNull()
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_menu_view)
-            .setLargeIcon(logoBitmap)
+            .setLargeIcon(cachedLogoBitmap)
             .setContentTitle("FF ScrimLog Pill Active")
             .setContentText("Tap pill near camera cutout to quick-log")
             .setPriority(NotificationCompat.PRIORITY_MIN)
@@ -589,7 +605,15 @@ class DynamicIslandOverlayService : Service() {
             pill.minimumHeight = dp(cfg.pillHeightDp.coerceIn(24f, 64f))
             pill.requestLayout()
         }
-        pill.alpha = if (cfg.autoDimInGame && !isExpanded) (cfg.opacity * 0.85f).coerceIn(0.45f, 1f) else cfg.opacity.coerceIn(0.4f, 1f)
+        val targetAlpha = if (cfg.autoDimInGame && !isExpanded) {
+            (cfg.opacity * 0.85f).coerceIn(0.45f, 1f)
+        } else {
+            cfg.opacity.coerceIn(0.4f, 1f)
+        }
+        if (abs(targetAlpha - lastOpacity) > 0.005f) {
+            lastOpacity = targetAlpha
+            pill.alpha = targetAlpha
+        }
         if (lastCornerDp != cfg.cornerRadiusDp) {
             lastCornerDp = cfg.cornerRadiusDp
             (pill.background as? GradientDrawable)?.cornerRadius = dp(cfg.cornerRadiusDp.coerceIn(8f, 32f)).toFloat()

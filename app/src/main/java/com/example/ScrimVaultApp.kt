@@ -2,22 +2,20 @@ package com.example
 
 import android.app.Application
 import com.example.data.ScrimRepository
-import com.example.data.ScrimVaultDatabase
-import com.example.data.VaultStorageManager
+import com.example.data.cloud.CloudSyncCoordinator
 import com.example.data.cloud.CloudSyncManager
+import com.example.di.ScrimAppContainer
 
 class ScrimVaultApp : Application() {
-    lateinit var repository: ScrimRepository
+    lateinit var container: ScrimAppContainer
         private set
 
-    lateinit var cloudSyncManager: CloudSyncManager
-        private set
+    val repository: ScrimRepository get() = container.repository
+    val cloudSyncManager: CloudSyncManager get() = container.cloudSyncManager
+    val cloudSyncCoordinator: CloudSyncCoordinator get() = container.cloudSyncCoordinator
 
     override fun onCreate() {
         super.onCreate()
-        val database = ScrimVaultDatabase.getInstance(this)
-        val storageManager = VaultStorageManager(this)
-        repository = ScrimRepository(this, database, storageManager)
-        cloudSyncManager = CloudSyncManager(this)
+        container = ScrimAppContainer(this)
     }
 }

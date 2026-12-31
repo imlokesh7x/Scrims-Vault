@@ -422,3 +422,25 @@ data class UndoEvent(
     val message: String,
     val restoreAction: suspend () -> Unit
 )
+
+data class BatchDraftMatch(
+    val key: String = UUID.randomUUID().toString(),
+    val matchNumber: Int,
+    val imageUri: android.net.Uri,
+    val mapName: String,
+    val rank: Int,
+    val kills: Int,
+    val confidence: String,
+    val rawSnippet: String,
+    val detectedRank: Boolean,
+    val detectedKills: Boolean,
+    val killsBreakdown: String = "",
+    val detectionNote: String = ""
+)
+
+sealed interface RepoSyncEvent {
+    data class LobbyUpserted(val lobby: ScrimLobby) : RepoSyncEvent
+    data class LobbyDeleted(val lobbyId: String) : RepoSyncEvent
+    data class SettingsUpdated(val settings: AppSettings) : RepoSyncEvent
+}
+

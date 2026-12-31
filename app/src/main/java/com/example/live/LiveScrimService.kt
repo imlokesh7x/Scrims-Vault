@@ -21,17 +21,24 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 
 class LiveScrimService : Service() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var observerJob: Job? = null
+    private var cachedLogoBitmap: Bitmap? = null
 
     override fun onCreate() {
         super.onCreate()
         ensureChannel()
+        cachedLogoBitmap = runCatching {
+            BitmapFactory.decodeResource(resources, R.drawable.ff_scrimlog_logo)
+        }.getOrNull()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -58,6 +65,7 @@ class LiveScrimService : Service() {
                     app.repository.liveSession,
                     app.repository.settings
                 ) { live, settings -> live to settings.notificationSettings }
+                    .distinctUntilChanged()
                     .collect { (live, prefs) ->
                         if (live.activeLobbyId != null) {
                             val nm = getSystemService(NotificationManager::class.java)
@@ -72,6 +80,8 @@ class LiveScrimService : Service() {
     override fun onDestroy() {
         observerJob?.cancel()
         serviceScope.cancel()
+        cachedLogoBitmap?.recycle()
+        cachedLogoBitmap = null
         super.onDestroy()
     }
 
@@ -153,13 +163,9 @@ class LiveScrimService : Service() {
         val saveMatchPending = actionPending(LiveSessionCoordinator.ACTION_SAVE_MATCH, 103)
         val stopPending = actionPending(LiveSessionCoordinator.ACTION_STOP_LIVE, 104)
 
-        val logoBitmap = runCatching {
-            android.graphics.BitmapFactory.decodeResource(resources, R.drawable.ff_scrimlog_logo)
-        }.getOrNull()
-
         val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_menu_compass)
-            .setLargeIcon(logoBitmap)
+            .setLargeIcon(cachedLogoBitmap)
             .setContentTitle(titleText)
             .setContentText(summaryLine)
             .setSubText("FF ScrimLog • ${live.activeTimeLabel.ifBlank { "Live" }}")

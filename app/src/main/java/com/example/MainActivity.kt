@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -36,9 +37,10 @@ class MainActivity : ComponentActivity() {
         deepLinkLobbyId = intent?.getStringExtra(LiveSessionCoordinator.EXTRA_LOBBY_ID)
 
         val app = application as ScrimVaultApp
+        val container = app.container
 
         setContent {
-            val settings by app.repository.settings.collectAsStateWithLifecycle()
+            val settings by container.repository.settings.collectAsStateWithLifecycle()
             val scope = rememberCoroutineScope()
             var firebaseAuth by remember { mutableStateOf(FirebaseSafety.safeAuth(this@MainActivity)) }
             var currentUser by remember(firebaseAuth) { mutableStateOf(firebaseAuth?.currentUser) }
@@ -58,6 +60,16 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
+            // Keep the app-scoped CloudSyncCoordinator synchronized with the authenticated Google user
+            LaunchedEffect(currentUser?.uid) {
+                val active = currentUser
+                if (active != null) {
+                    container.cloudSyncCoordinator.attachUser(active)
+                } else {
+                    container.cloudSyncCoordinator.detachUser()
+                }
+            }
+
             ScrimVaultTheme(
                 themeMode = settings.themeMode,
                 accentPreset = settings.accentPreset
@@ -70,8 +82,7 @@ class MainActivity : ComponentActivity() {
                     val user = currentUser
                     if (firebaseAuth == null) {
                         ScrimVaultMainScreen(
-                            repository = app.repository,
-                            cloudSyncManager = app.cloudSyncManager,
+                            container = container,
                             currentUser = null,
                             deepLinkLobbyId = deepLinkLobbyId,
                             onConsumeDeepLink = { deepLinkLobbyId = null },
@@ -91,8 +102,7 @@ class MainActivity : ComponentActivity() {
                     } else {
                         key(user.uid) {
                             ScrimVaultMainScreen(
-                                repository = app.repository,
-                                cloudSyncManager = app.cloudSyncManager,
+                                container = container,
                                 currentUser = user,
                                 deepLinkLobbyId = deepLinkLobbyId,
                                 onConsumeDeepLink = { deepLinkLobbyId = null },
@@ -100,10 +110,7 @@ class MainActivity : ComponentActivity() {
                                 onSignOut = {
                                     scope.launch {
                                         GoogleAuthHelper.signOut(this@MainActivity) {
-                                            app.repository.onLobbyMutated = null
-                                            app.repository.onLobbyDeleted = null
-                                            app.repository.onSettingsMutated = null
-                                            app.cloudSyncManager.clearStatusOnSignOut()
+                                            container.cloudSyncCoordinator.detachUser()
                                         }
                                         currentUser = null
                                     }

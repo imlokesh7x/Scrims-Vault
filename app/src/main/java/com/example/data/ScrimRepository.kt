@@ -7,7 +7,9 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -17,6 +19,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
@@ -27,10 +32,12 @@ private val Context.scrimPrefsDataStore by preferencesDataStore(name = "scrimvau
 class ScrimRepository(
     private val context: Context,
     private val database: ScrimVaultDatabase,
-    val storageManager: VaultStorageManager
+    val storageManager: VaultStorageManager,
+    private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 ) {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val settingsKey = stringPreferencesKey("app_settings_json")
+    private val stateMutex = Mutex()
+    private var diskSyncJob: Job? = null
 
     private val _lobbies = MutableStateFlow<List<ScrimLobby>>(emptyList())
     val lobbies: StateFlow<List<ScrimLobby>> = _lobbies.asStateFlow()
@@ -50,12 +57,15 @@ class ScrimRepository(
     private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val messages: SharedFlow<String> = _messages.asSharedFlow()
 
+    /**
+     * Application-wide mutation stream consumed by [com.example.data.cloud.CloudSyncCoordinator].
+     * Ensures background saves (Notification inline reply, Dynamic Island) sync just like UI saves.
+     */
+    private val _syncEvents = MutableSharedFlow<RepoSyncEvent>(extraBufferCapacity = 64)
+    val syncEvents: SharedFlow<RepoSyncEvent> = _syncEvents.asSharedFlow()
+
     private val _initialized = MutableStateFlow(false)
     val initialized: StateFlow<Boolean> = _initialized.asStateFlow()
-
-    var onLobbyMutated: ((ScrimLobby) -> Unit)? = null
-    var onLobbyDeleted: ((String) -> Unit)? = null
-    var onSettingsMutated: ((AppSettings) -> Unit)? = null
 
     init {
         scope.launch {
@@ -63,35 +73,69 @@ class ScrimRepository(
         }
     }
 
-    private suspend fun loadInitialState() {
+    private suspend fun loadInitialState() = withContext(Dispatchers.IO) {
         val prefs = context.scrimPrefsDataStore.data.first()
         val loadedSettings = prefs[settingsKey]?.let { storageManager.settingsFromJson(it) } ?: AppSettings()
-        _settings.value = loadedSettings
-
         val cachedEntities = database.lobbyCacheDao().getAll()
-        val loadedLobbies = cachedEntities.mapNotNull { storageManager.lobbyFromJson(it.jsonPayload) }
-            .sortedWith(compareByDescending<ScrimLobby> { it.dateIso }.thenByDescending { it.createdAt })
-        _lobbies.value = loadedLobbies
-        _storageHealth.value = storageManager.computeStorageHealth(loadedSettings)
-        _initialized.value = true
+        val loadedLobbies = cachedEntities
+            .mapNotNull { storageManager.lobbyFromJson(it.jsonPayload) }
+            .sortedWith(LOBBY_SORT)
+        val health = storageManager.computeStorageHealth(loadedSettings)
+
+        stateMutex.withLock {
+            _settings.value = loadedSettings
+            _lobbies.value = loadedLobbies
+            _storageHealth.value = health
+            _initialized.value = true
+        }
     }
 
-    suspend fun updateSettings(transform: (AppSettings) -> AppSettings) {
-        var latest = _settings.value
-        _settings.update { cur ->
-            transform(cur).also { latest = it }
+    /**
+     * Coalesces expensive recursive folder size walks and master_index.json rewrites so rapid
+     * edits/toggles stay silky smooth without thrashing flash storage.
+     */
+    private fun scheduleMasterIndexAndHealthSync(delayMs: Long = 650L) {
+        diskSyncJob?.cancel()
+        diskSyncJob = scope.launch(Dispatchers.IO) {
+            delay(delayMs)
+            val snapshotLobbies = _lobbies.value
+            val snapshotSettings = _settings.value
+            val savedAt = storageManager.syncMasterIndexAndSettings(snapshotLobbies, snapshotSettings)
+            val updatedSettings = _settings.updateAndGetCompat { cur ->
+                cur.copy(lastAutoSaveMillis = savedAt)
+            }
+            persistSettingsToDataStore(updatedSettings)
+            _storageHealth.value = storageManager.computeStorageHealth(updatedSettings)
         }
+    }
+
+    private suspend fun persistSettingsToDataStore(settings: AppSettings) {
         context.scrimPrefsDataStore.edit { prefs ->
-            prefs[settingsKey] = storageManager.settingsToJson(latest)
+            prefs[settingsKey] = storageManager.settingsToJson(settings)
         }
-        val savedAt = storageManager.syncMasterIndexAndSettings(_lobbies.value, latest)
-        _settings.update { cur -> cur.copy(lastAutoSaveMillis = savedAt) }
-        context.scrimPrefsDataStore.edit { prefs ->
-            prefs[settingsKey] = storageManager.settingsToJson(_settings.value)
+    }
+
+    private inline fun MutableStateFlow<AppSettings>.updateAndGetCompat(
+        transform: (AppSettings) -> AppSettings
+    ): AppSettings {
+        var result: AppSettings
+        while (true) {
+            val prev = value
+            result = transform(prev)
+            if (compareAndSet(prev, result)) return result
         }
-        _storageHealth.value = storageManager.computeStorageHealth(_settings.value)
+    }
+
+    suspend fun updateSettings(transform: (AppSettings) -> AppSettings) = withContext(Dispatchers.IO) {
+        val latest = stateMutex.withLock {
+            val next = transform(_settings.value)
+            _settings.value = next
+            persistSettingsToDataStore(next)
+            next
+        }
         syncLiveSessionFromLobby()
-        onSettingsMutated?.invoke(_settings.value)
+        _syncEvents.tryEmit(RepoSyncEvent.SettingsUpdated(latest))
+        scheduleMasterIndexAndHealthSync()
     }
 
     /** Updates Dynamic Island config in-memory immediately (60fps slider drag, zero disk storm). */
@@ -158,46 +202,54 @@ class ScrimRepository(
         updateSettings { cur -> cur.copy(customMaps = cur.customMaps.filterNot { it == name }) }
     }
 
-    suspend fun createOrUpdateLobby(lobby: ScrimLobby): ScrimLobby {
-        val normalizedTeam = lobby.teamName.trim().ifBlank { _settings.value.defaultTeamName.ifBlank { "My Squad" } }
-        val normalizedTime = lobby.timeLabel.trim().ifBlank { "6:00 PM" }
-        val recordName = ScoringAndAnalytics.formatLobbyRecordName(normalizedTime, lobby.dateIso)
-        val normalized = lobby.copy(
-            lobbyName = lobby.lobbyName.trim().ifBlank { recordName },
-            teamName = normalizedTeam,
-            timeLabel = normalizedTime,
-            updatedAt = System.currentTimeMillis()
-        )
-        val existing = _lobbies.value.firstOrNull { it.id == normalized.id }
-        val nextList = if (existing != null) {
-            _lobbies.value.map { if (it.id == normalized.id) normalized else it }
-        } else {
-            listOf(normalized) + _lobbies.value
-        }.sortedWith(compareByDescending<ScrimLobby> { it.dateIso }.thenByDescending { it.createdAt })
+    suspend fun createOrUpdateLobby(lobby: ScrimLobby): ScrimLobby = withContext(Dispatchers.IO) {
+        val normalized = stateMutex.withLock {
+            val currentSettings = _settings.value
+            val normalizedTeam = lobby.teamName.trim().ifBlank {
+                currentSettings.defaultTeamName.ifBlank { "My Squad" }
+            }
+            val normalizedTime = lobby.timeLabel.trim().ifBlank { "6:00 PM" }
+            val recordName = ScoringAndAnalytics.formatLobbyRecordName(normalizedTime, lobby.dateIso)
+            val result = lobby.copy(
+                lobbyName = lobby.lobbyName.trim().ifBlank { recordName },
+                teamName = normalizedTeam,
+                timeLabel = normalizedTime,
+                updatedAt = System.currentTimeMillis()
+            )
+            val existing = _lobbies.value.any { it.id == result.id }
+            val nextList = (if (existing) {
+                _lobbies.value.map { if (it.id == result.id) result else it }
+            } else {
+                listOf(result) + _lobbies.value
+            }).sortedWith(LOBBY_SORT)
 
-        _lobbies.value = nextList
-        database.lobbyCacheDao().upsert(
-            LobbyCacheEntity(normalized.id, normalized.dateIso, normalized.updatedAt, storageManager.toJson(normalized))
-        )
-        val savedAt = storageManager.persistLobby(normalized, _settings.value)
-        storageManager.syncMasterIndexAndSettings(nextList, _settings.value.copy(lastAutoSaveMillis = savedAt))
+            _lobbies.value = nextList
+            database.lobbyCacheDao().upsert(
+                LobbyCacheEntity(result.id, result.dateIso, result.updatedAt, storageManager.toJson(result))
+            )
+            val savedAt = storageManager.persistLobby(result, currentSettings)
 
-        if (normalizedTeam.isNotBlank() && normalizedTeam !in _settings.value.recentTeamNames) {
-            val recents = (listOf(normalizedTeam) + _settings.value.recentTeamNames).distinct().take(10)
-            _settings.update { it.copy(recentTeamNames = recents, lastAutoSaveMillis = savedAt) }
-            context.scrimPrefsDataStore.edit { it[settingsKey] = storageManager.settingsToJson(_settings.value) }
-        } else {
-            _settings.update { it.copy(lastAutoSaveMillis = savedAt) }
-        }
-        _storageHealth.value = storageManager.computeStorageHealth(_settings.value)
+            val updatedSettings = if (normalizedTeam.isNotBlank() && normalizedTeam !in currentSettings.recentTeamNames) {
+                val recents = (listOf(normalizedTeam) + currentSettings.recentTeamNames).distinct().take(10)
+                currentSettings.copy(recentTeamNames = recents, lastAutoSaveMillis = savedAt).also {
+                    _settings.value = it
+                    persistSettingsToDataStore(it)
+                }
+            } else {
+                currentSettings.copy(lastAutoSaveMillis = savedAt).also { _settings.value = it }
+            }
+            result to updatedSettings
+        }.first
+
         syncLiveSessionFromLobby()
-        onLobbyMutated?.invoke(normalized)
-        return normalized
+        _syncEvents.tryEmit(RepoSyncEvent.LobbyUpserted(normalized))
+        scheduleMasterIndexAndHealthSync()
+        normalized
     }
 
-    suspend fun moveLobbyToDate(lobbyId: String, newDateIso: String) {
-        val oldLobby = _lobbies.value.firstOrNull { it.id == lobbyId } ?: return
-        if (oldLobby.dateIso == newDateIso) return
+    suspend fun moveLobbyToDate(lobbyId: String, newDateIso: String) = withContext(Dispatchers.IO) {
+        val oldLobby = _lobbies.value.firstOrNull { it.id == lobbyId } ?: return@withContext
+        if (oldLobby.dateIso == newDateIso) return@withContext
         storageManager.deleteLobbyFolder(oldLobby)
         val movedLobby = oldLobby.copy(
             dateIso = newDateIso,
@@ -209,18 +261,18 @@ class ScrimRepository(
         _messages.tryEmit("Moved \"${movedLobby.displayRecordName}\" to ${ScoringAndAnalytics.formatShortDate(newDateIso)}")
     }
 
-    suspend fun deleteLobby(lobbyId: String) {
-        val target = _lobbies.value.firstOrNull { it.id == lobbyId } ?: return
-        val nextList = _lobbies.value.filterNot { it.id == lobbyId }
-        _lobbies.value = nextList
-        database.lobbyCacheDao().deleteById(lobbyId)
-        storageManager.deleteLobbyFolder(target)
-        storageManager.syncMasterIndexAndSettings(nextList, _settings.value)
-        if (_liveSession.value.activeLobbyId == lobbyId) {
-            stopLiveSession()
+    suspend fun deleteLobby(lobbyId: String) = withContext(Dispatchers.IO) {
+        val target = stateMutex.withLock {
+            val found = _lobbies.value.firstOrNull { it.id == lobbyId } ?: return@withContext
+            val nextList = _lobbies.value.filterNot { it.id == lobbyId }
+            _lobbies.value = nextList
+            database.lobbyCacheDao().deleteById(lobbyId)
+            storageManager.deleteLobbyFolder(found)
+            found
         }
-        _storageHealth.value = storageManager.computeStorageHealth(_settings.value)
-        onLobbyDeleted?.invoke(lobbyId)
+        if (_liveSession.value.activeLobbyId == lobbyId) stopLiveSession()
+        _syncEvents.tryEmit(RepoSyncEvent.LobbyDeleted(lobbyId))
+        scheduleMasterIndexAndHealthSync()
         _undoEvents.tryEmit(
             UndoEvent(message = "Deleted \"${target.lobbyName}\"") {
                 createOrUpdateLobby(target)
@@ -228,41 +280,42 @@ class ScrimRepository(
         )
     }
 
-    suspend fun deleteLobbiesByIds(ids: Set<String>, label: String): Int {
-        if (ids.isEmpty()) return 0
-        val targets = _lobbies.value.filter { it.id in ids }
-        if (targets.isEmpty()) return 0
-        val nextList = _lobbies.value.filterNot { it.id in ids }
-        _lobbies.value = nextList
-        targets.forEach { target ->
-            database.lobbyCacheDao().deleteById(target.id)
-            storageManager.deleteLobbyFolder(target)
+    suspend fun deleteLobbiesByIds(ids: Set<String>, label: String): Int = withContext(Dispatchers.IO) {
+        if (ids.isEmpty()) return@withContext 0
+        val targets = stateMutex.withLock {
+            val matched = _lobbies.value.filter { it.id in ids }
+            if (matched.isEmpty()) return@withContext 0
+            val nextList = _lobbies.value.filterNot { it.id in ids }
+            _lobbies.value = nextList
+            matched.forEach { target ->
+                database.lobbyCacheDao().deleteById(target.id)
+                storageManager.deleteLobbyFolder(target)
+            }
+            matched
         }
-        storageManager.syncMasterIndexAndSettings(nextList, _settings.value)
-        if (_liveSession.value.activeLobbyId in ids) {
-            stopLiveSession()
-        }
-        _storageHealth.value = storageManager.computeStorageHealth(_settings.value)
-        targets.forEach { onLobbyDeleted?.invoke(it.id) }
+        if (_liveSession.value.activeLobbyId in ids) stopLiveSession()
+        targets.forEach { _syncEvents.tryEmit(RepoSyncEvent.LobbyDeleted(it.id)) }
+        scheduleMasterIndexAndHealthSync()
         _undoEvents.tryEmit(
             UndoEvent(message = "Removed ${targets.size} $label") {
-                val restored = (targets + _lobbies.value)
-                    .distinctBy { it.id }
-                    .sortedWith(compareByDescending<ScrimLobby> { it.dateIso }.thenByDescending { it.createdAt })
-                _lobbies.value = restored
-                database.lobbyCacheDao().upsertAll(
-                    targets.map { LobbyCacheEntity(it.id, it.dateIso, it.updatedAt, storageManager.toJson(it)) }
-                )
-                targets.forEach {
-                    storageManager.persistLobby(it, _settings.value)
-                    onLobbyMutated?.invoke(it)
+                stateMutex.withLock {
+                    val restored = (targets + _lobbies.value)
+                        .distinctBy { it.id }
+                        .sortedWith(LOBBY_SORT)
+                    _lobbies.value = restored
+                    database.lobbyCacheDao().upsertAll(
+                        targets.map { LobbyCacheEntity(it.id, it.dateIso, it.updatedAt, storageManager.toJson(it)) }
+                    )
+                    targets.forEach {
+                        storageManager.persistLobby(it, _settings.value)
+                        _syncEvents.tryEmit(RepoSyncEvent.LobbyUpserted(it))
+                    }
                 }
-                storageManager.syncMasterIndexAndSettings(restored, _settings.value)
-                _storageHealth.value = storageManager.computeStorageHealth(_settings.value)
                 syncLiveSessionFromLobby()
+                scheduleMasterIndexAndHealthSync()
             }
         )
-        return targets.size
+        targets.size
     }
 
     suspend fun addOrUpdateMatch(
@@ -275,8 +328,8 @@ class ScrimRepository(
         screenshotUri: Uri? = null,
         removeScreenshot: Boolean = false,
         customTotalOverride: Int? = null
-    ): ScrimMatch? {
-        val lobby = _lobbies.value.firstOrNull { it.id == lobbyId } ?: return null
+    ): ScrimMatch? = withContext(Dispatchers.IO) {
+        val lobby = _lobbies.value.firstOrNull { it.id == lobbyId } ?: return@withContext null
         val scoring = _settings.value.scoring
         val safeRank = rank.coerceIn(1, 12)
         val safeKills = kills.coerceAtLeast(0)
@@ -317,22 +370,23 @@ class ScrimRepository(
             timestamp = existing?.timestamp ?: System.currentTimeMillis()
         )
 
+        val latestLobby = _lobbies.value.firstOrNull { it.id == lobbyId } ?: lobby
         val nextMatches = if (existing != null) {
-            lobby.matches.map { if (it.id == existing.id) updatedMatch else it }
+            latestLobby.matches.map { if (it.id == existing.id) updatedMatch else it }
         } else {
-            lobby.matches + updatedMatch
+            latestLobby.matches + updatedMatch
         }.sortedBy { it.matchNumber }
 
-        createOrUpdateLobby(lobby.copy(matches = nextMatches))
-        return updatedMatch
+        createOrUpdateLobby(latestLobby.copy(matches = nextMatches))
+        updatedMatch
     }
 
     suspend fun batchSaveScannedMatches(
         lobbyId: String,
-        entries: List<com.example.ui.sheets.BatchDraftMatch>
-    ): Int {
-        val lobby = _lobbies.value.firstOrNull { it.id == lobbyId } ?: return 0
-        if (entries.isEmpty()) return 0
+        entries: List<BatchDraftMatch>
+    ): Int = withContext(Dispatchers.IO) {
+        val lobby = _lobbies.value.firstOrNull { it.id == lobbyId } ?: return@withContext 0
+        if (entries.isEmpty()) return@withContext 0
         val scoring = _settings.value.scoring
         val nextBaseNumber = (lobby.matches.maxOfOrNull { it.matchNumber } ?: 0) + 1
         val createdMatches = entries.mapIndexed { idx, draft ->
@@ -363,10 +417,11 @@ class ScrimRepository(
                 timestamp = System.currentTimeMillis() + idx
             )
         }
-        val combined = (lobby.matches + createdMatches).sortedBy { it.matchNumber }
-        createOrUpdateLobby(lobby.copy(matches = combined))
-        _messages.tryEmit("Saved ${createdMatches.size} scanned matches to ${lobby.lobbyName}")
-        return createdMatches.size
+        val latest = _lobbies.value.firstOrNull { it.id == lobbyId } ?: lobby
+        val combined = (latest.matches + createdMatches).sortedBy { it.matchNumber }
+        createOrUpdateLobby(latest.copy(matches = combined))
+        _messages.tryEmit("Saved ${createdMatches.size} scanned matches to ${latest.lobbyName}")
+        createdMatches.size
     }
 
     suspend fun deleteMatch(lobbyId: String, matchId: String) {
@@ -405,11 +460,11 @@ class ScrimRepository(
         matchId: String,
         rotateDegrees: Float = 0f,
         crop16x9: Boolean = false
-    ) {
-        val lobby = _lobbies.value.firstOrNull { it.id == lobbyId } ?: return
-        val match = lobby.matches.firstOrNull { it.id == matchId } ?: return
-        val path = match.screenshotLocalPath ?: return
-        val fName = match.screenshotFileName ?: return
+    ) = withContext(Dispatchers.IO) {
+        val lobby = _lobbies.value.firstOrNull { it.id == lobbyId } ?: return@withContext
+        val match = lobby.matches.firstOrNull { it.id == matchId } ?: return@withContext
+        val path = match.screenshotLocalPath ?: return@withContext
+        val fName = match.screenshotFileName ?: return@withContext
         storageManager.rotateOrCropLocalScreenshot(
             localPath = path,
             lobby = lobby,
@@ -418,32 +473,45 @@ class ScrimRepository(
             cropCenter16x9 = crop16x9,
             storageTreeUri = _settings.value.storageTreeUri
         )
-        // Bump updatedAt to refresh UI image caches
         createOrUpdateLobby(lobby.copy(updatedAt = System.currentTimeMillis()))
         _messages.tryEmit("Updated screenshot for Match ${match.matchNumber}")
     }
 
-    suspend fun recalculateAllHistoricalRecords() {
-        val recalculated = ScoringAndAnalytics.recalculateAll(_lobbies.value, _settings.value.scoring)
-        _lobbies.value = recalculated
-        database.lobbyCacheDao().upsertAll(
-            recalculated.map { LobbyCacheEntity(it.id, it.dateIso, it.updatedAt, storageManager.toJson(it)) }
-        )
-        recalculated.forEach { storageManager.persistLobby(it, _settings.value) }
-        val savedAt = storageManager.syncMasterIndexAndSettings(recalculated, _settings.value)
-        _settings.update { it.copy(lastAutoSaveMillis = savedAt) }
-        _storageHealth.value = storageManager.computeStorageHealth(_settings.value)
+    suspend fun recalculateAllHistoricalRecords() = withContext(Dispatchers.IO) {
+        val recalculated = stateMutex.withLock {
+            val currentSettings = _settings.value
+            val updated = ScoringAndAnalytics.recalculateAll(_lobbies.value, currentSettings.scoring)
+            _lobbies.value = updated
+            database.lobbyCacheDao().upsertAll(
+                updated.map { LobbyCacheEntity(it.id, it.dateIso, it.updatedAt, storageManager.toJson(it)) }
+            )
+            updated.forEach { storageManager.persistLobby(it, currentSettings) }
+            val savedAt = storageManager.syncMasterIndexAndSettings(updated, currentSettings)
+            val nextSettings = currentSettings.copy(lastAutoSaveMillis = savedAt)
+            _settings.value = nextSettings
+            persistSettingsToDataStore(nextSettings)
+            _storageHealth.value = storageManager.computeStorageHealth(nextSettings)
+            updated
+        }
         syncLiveSessionFromLobby()
+        recalculated.forEach { _syncEvents.tryEmit(RepoSyncEvent.LobbyUpserted(it)) }
         _messages.tryEmit("Recalculated ${recalculated.sumOf { it.matches.size }} matches using current scoring table")
     }
 
-    suspend fun forceSaveAll() {
-        _lobbies.value.forEach { storageManager.persistLobby(it, _settings.value) }
-        val savedAt = storageManager.syncMasterIndexAndSettings(_lobbies.value, _settings.value)
-        _settings.update { it.copy(lastAutoSaveMillis = savedAt) }
-        context.scrimPrefsDataStore.edit { it[settingsKey] = storageManager.settingsToJson(_settings.value) }
-        _storageHealth.value = storageManager.computeStorageHealth(_settings.value)
-        _messages.tryEmit("Saved ${_lobbies.value.size} lobbies to Internal Storage")
+    suspend fun forceSaveAll() = withContext(Dispatchers.IO) {
+        diskSyncJob?.cancel()
+        val count = stateMutex.withLock {
+            val currentLobbies = _lobbies.value
+            val currentSettings = _settings.value
+            currentLobbies.forEach { storageManager.persistLobby(it, currentSettings) }
+            val savedAt = storageManager.syncMasterIndexAndSettings(currentLobbies, currentSettings)
+            val nextSettings = currentSettings.copy(lastAutoSaveMillis = savedAt)
+            _settings.value = nextSettings
+            persistSettingsToDataStore(nextSettings)
+            _storageHealth.value = storageManager.computeStorageHealth(nextSettings)
+            currentLobbies.size
+        }
+        _messages.tryEmit("Saved $count lobbies to Internal Storage")
     }
 
     suspend fun restoreFromDeviceStorage(): RestoreSummary {
@@ -454,93 +522,94 @@ class ScrimRepository(
         return summary
     }
 
-    suspend fun applyImportedPayload(payload: BackupPayload, overwrite: Boolean): Int {
-        val nextLobbies = if (overwrite) {
-            payload.lobbies
-        } else {
-            val map = _lobbies.value.associateBy { it.id }.toMutableMap()
-            payload.lobbies.forEach { incoming ->
-                if (!map.containsKey(incoming.id)) {
-                    map[incoming.id] = incoming
+    suspend fun applyImportedPayload(payload: BackupPayload, overwrite: Boolean): Int = withContext(Dispatchers.IO) {
+        val (addedCount, nextLobbies) = stateMutex.withLock {
+            val merged = if (overwrite) {
+                payload.lobbies
+            } else {
+                val map = _lobbies.value.associateBy { it.id }.toMutableMap()
+                payload.lobbies.forEach { incoming ->
+                    if (!map.containsKey(incoming.id)) map[incoming.id] = incoming
                 }
-            }
-            map.values.toList()
-        }.sortedWith(compareByDescending<ScrimLobby> { it.dateIso }.thenByDescending { it.createdAt })
+                map.values.toList()
+            }.sortedWith(LOBBY_SORT)
 
-        val addedCount = if (overwrite) nextLobbies.size else (nextLobbies.size - _lobbies.value.size).coerceAtLeast(0)
-        _lobbies.value = nextLobbies
-        database.lobbyCacheDao().clearAll()
-        database.lobbyCacheDao().upsertAll(
-            nextLobbies.map { LobbyCacheEntity(it.id, it.dateIso, it.updatedAt, storageManager.toJson(it)) }
-        )
-        if (overwrite && payload.settings.defaultTeamName.isNotBlank()) {
-            _settings.value = payload.settings.copy(onboardingCompleted = true)
-            context.scrimPrefsDataStore.edit { it[settingsKey] = storageManager.settingsToJson(_settings.value) }
+            val added = if (overwrite) merged.size else (merged.size - _lobbies.value.size).coerceAtLeast(0)
+            _lobbies.value = merged
+            database.lobbyCacheDao().clearAll()
+            database.lobbyCacheDao().upsertAll(
+                merged.map { LobbyCacheEntity(it.id, it.dateIso, it.updatedAt, storageManager.toJson(it)) }
+            )
+            if (overwrite && payload.settings.defaultTeamName.isNotBlank()) {
+                val nextSettings = payload.settings.copy(onboardingCompleted = true)
+                _settings.value = nextSettings
+                persistSettingsToDataStore(nextSettings)
+            }
+            merged.forEach { storageManager.persistLobby(it, _settings.value) }
+            added to merged
         }
-        nextLobbies.forEach { storageManager.persistLobby(it, _settings.value) }
-        storageManager.syncMasterIndexAndSettings(nextLobbies, _settings.value)
-        _storageHealth.value = storageManager.computeStorageHealth(_settings.value)
         syncLiveSessionFromLobby()
-        nextLobbies.forEach { onLobbyMutated?.invoke(it) }
-        return addedCount
+        nextLobbies.forEach { _syncEvents.tryEmit(RepoSyncEvent.LobbyUpserted(it)) }
+        scheduleMasterIndexAndHealthSync(delayMs = 200L)
+        addedCount
     }
 
     /**
-     * Merges incoming Firestore lobbies into local Room/storage without triggering re-uploads
-     * and preserving local screenshot paths when match IDs match.
+     * Merges incoming Firestore lobbies into local Room/storage without emitting echo sync events,
+     * preserving local screenshot paths when match IDs or match numbers match.
      */
-    suspend fun mergeCloudLobbies(cloudLobbies: List<ScrimLobby>): Int {
-        if (cloudLobbies.isEmpty()) return 0
-        val currentMap = _lobbies.value.associateBy { it.id }.toMutableMap()
-        var mergedCount = 0
-        val changed = mutableListOf<ScrimLobby>()
+    suspend fun mergeCloudLobbies(cloudLobbies: List<ScrimLobby>): Int = withContext(Dispatchers.IO) {
+        if (cloudLobbies.isEmpty()) return@withContext 0
+        val mergedCount = stateMutex.withLock {
+            val currentMap = _lobbies.value.associateBy { it.id }.toMutableMap()
+            val changed = mutableListOf<ScrimLobby>()
 
-        for (remote in cloudLobbies) {
-            val local = currentMap[remote.id]
-            if (local == null) {
-                currentMap[remote.id] = remote
-                changed.add(remote)
-                mergedCount++
-            } else if (remote.updatedAt > local.updatedAt) {
-                val localShotsById = local.matches.associateBy { it.id }
-                val localShotsByNum = local.matches.associateBy { it.matchNumber }
-                val mergedMatches = remote.matches.map { rm ->
-                    val lm = localShotsById[rm.id] ?: localShotsByNum[rm.matchNumber]
-                    if (lm != null && rm.screenshotLocalPath == null) {
-                        rm.copy(
-                            screenshotLocalPath = lm.screenshotLocalPath,
-                            screenshotFileName = rm.screenshotFileName ?: lm.screenshotFileName
-                        )
-                    } else {
-                        rm
+            for (remote in cloudLobbies) {
+                val local = currentMap[remote.id]
+                if (local == null) {
+                    currentMap[remote.id] = remote
+                    changed.add(remote)
+                } else if (remote.updatedAt > local.updatedAt) {
+                    val localShotsById = local.matches.associateBy { it.id }
+                    val localShotsByNum = local.matches.associateBy { it.matchNumber }
+                    val mergedMatches = remote.matches.map { rm ->
+                        val lm = localShotsById[rm.id] ?: localShotsByNum[rm.matchNumber]
+                        if (lm != null && rm.screenshotLocalPath == null) {
+                            rm.copy(
+                                screenshotLocalPath = lm.screenshotLocalPath,
+                                screenshotFileName = rm.screenshotFileName ?: lm.screenshotFileName
+                            )
+                        } else {
+                            rm
+                        }
                     }
+                    val merged = remote.copy(matches = mergedMatches)
+                    currentMap[remote.id] = merged
+                    changed.add(merged)
                 }
-                val merged = remote.copy(matches = mergedMatches)
-                currentMap[remote.id] = merged
-                changed.add(merged)
-                mergedCount++
             }
+
+            if (changed.isEmpty()) return@withContext 0
+
+            val nextList = currentMap.values.sortedWith(LOBBY_SORT)
+            _lobbies.value = nextList
+            database.lobbyCacheDao().upsertAll(
+                changed.map { LobbyCacheEntity(it.id, it.dateIso, it.updatedAt, storageManager.toJson(it)) }
+            )
+            changed.forEach { storageManager.persistLobby(it, _settings.value) }
+            changed.size
         }
 
-        if (changed.isEmpty()) return 0
-
-        val nextList = currentMap.values
-            .sortedWith(compareByDescending<ScrimLobby> { it.dateIso }.thenByDescending { it.createdAt })
-        _lobbies.value = nextList
-        database.lobbyCacheDao().upsertAll(
-            changed.map { LobbyCacheEntity(it.id, it.dateIso, it.updatedAt, storageManager.toJson(it)) }
-        )
-        changed.forEach { storageManager.persistLobby(it, _settings.value) }
-        storageManager.syncMasterIndexAndSettings(nextList, _settings.value)
-        _storageHealth.value = storageManager.computeStorageHealth(_settings.value)
-        syncLiveSessionFromLobby()
-        return mergedCount
+        if (mergedCount > 0) {
+            syncLiveSessionFromLobby()
+            scheduleMasterIndexAndHealthSync()
+        }
+        mergedCount
     }
 
     /**
      * Always creates a FRESH, independent lobby record for the chosen date & timing.
-     * Supports multiple simultaneous entries/lineups for the same time slot (e.g.
-     * "3:00 PM/27 DEC", "3:00 PM/27 DEC #2", "3:00 PM/27 DEC #3").
+     * Supports multiple simultaneous entries/lineups for the same time slot.
      */
     suspend fun createFreshSlotLobby(dateIso: String, slot: DailyLobbySlotPreset): ScrimLobby {
         val baseRecordName = ScoringAndAnalytics.formatLobbyRecordName(slot.timeLabel, dateIso)
@@ -583,10 +652,10 @@ class ScrimRepository(
         return created
     }
 
-    suspend fun clearCache(): Long {
+    suspend fun clearCache(): Long = withContext(Dispatchers.IO) {
         val freed = storageManager.clearExportCache()
         _storageHealth.value = storageManager.computeStorageHealth(_settings.value)
-        return freed
+        freed
     }
 
     suspend fun exportBackupJsonFile(): File = storageManager.exportBackupJson(_lobbies.value, _settings.value)
@@ -688,6 +757,10 @@ class ScrimRepository(
         )
         if (saved != null) {
             val lobby = _lobbies.value.firstOrNull { it.id == lobbyId }
+            val nextMap = _settings.value.mapPresets.mapForMatch(
+                (lobby?.matches?.size ?: live.matchCount) + 1,
+                lobby?.plannedMatches ?: 6
+            )
             _liveSession.update { cur ->
                 cur.copy(
                     matchCount = lobby?.matches?.size ?: (cur.matchCount + 1),
@@ -699,6 +772,7 @@ class ScrimRepository(
                     lastRank = saved.rank,
                     draftKills = 0,
                     draftRank = 1,
+                    draftMap = nextMap,
                     draftCustomTotalOverride = null,
                     lastFeedback = "Saved M${saved.matchNumber} (+${saved.totalPoints} pts)"
                 )
@@ -733,5 +807,9 @@ class ScrimRepository(
             booyahCount = lobby.booyahCount,
             lastRank = lobby.lastMatch?.rank
         )
+    }
+
+    private companion object {
+        val LOBBY_SORT = compareByDescending<ScrimLobby> { it.dateIso }.thenByDescending { it.createdAt }
     }
 }

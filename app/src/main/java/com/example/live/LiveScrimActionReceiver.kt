@@ -9,8 +9,6 @@ import android.os.Vibrator
 import android.os.VibratorManager
 import androidx.core.app.RemoteInput
 import com.example.ScrimVaultApp
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
 class LiveScrimActionReceiver : BroadcastReceiver() {
@@ -21,7 +19,7 @@ class LiveScrimActionReceiver : BroadcastReceiver() {
         val repo = app.repository
         val pendingResult = goAsync()
 
-        CoroutineScope(Dispatchers.IO).launch {
+        app.container.appScope.launch {
             try {
                 when (action) {
                     LiveSessionCoordinator.ACTION_PLUS_KILL -> {

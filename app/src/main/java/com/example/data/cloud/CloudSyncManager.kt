@@ -12,18 +12,28 @@ import com.google.firebase.auth.auth
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.SetOptions
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.tasks.await
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 
 data class CloudSyncStatus(
     val isSyncing: Boolean = false,
@@ -49,6 +59,9 @@ class CloudSyncManager(context: Context) {
     private val _status = MutableStateFlow(CloudSyncStatus())
     val status: StateFlow<CloudSyncStatus> = _status.asStateFlow()
 
+    private val fullSyncMutex = Mutex()
+    private val knownRemoteLobbyIds = ConcurrentHashMap.newKeySet<String>()
+    private val knownRemoteProfileUids = ConcurrentHashMap.newKeySet<String>()
     private val idRegex = Regex("^[a-zA-Z0-9_\\-]+$")
 
     private fun safeId(raw: String): String {
@@ -79,7 +92,7 @@ class CloudSyncManager(context: Context) {
 
     /**
      * Syncs the authenticated user's profile document under /users/{uid}.
-     * Preserves immutable userId & createdAt on updates.
+     * Caches known profile UID to avoid redundant pre-write GET reads while preserving immutable createdAt.
      */
     suspend fun syncUserProfile(
         user: FirebaseUser,
@@ -90,11 +103,9 @@ class CloudSyncManager(context: Context) {
         val db = requireFirestore() ?: return Result.failure(IllegalStateException("Cloud sync unavailable"))
         return try {
             val docRef = userDocRef(db, uid)
-            val snap = docRef.get().await()
             val displayName = (user.displayName?.takeIf { it.isNotBlank() }
                 ?: settings.defaultTeamName.takeIf { it.isNotBlank() }
                 ?: "FF Player").take(120)
-
             val optionalEmail = user.email?.takeIf { it.isNotBlank() }?.take(200)
             val optionalPhoto = user.photoUrl?.toString()?.takeIf { it.isNotBlank() }?.take(600)
             val optionalTeam = settings.defaultTeamName.trim().take(100)
@@ -103,29 +114,34 @@ class CloudSyncManager(context: Context) {
                 .filter { it.isNotBlank() }
                 .take(8)
 
-            if (snap.exists()) {
-                val updates = mutableMapOf<String, Any?>(
-                    "displayName" to displayName,
-                    "email" to optionalEmail,
-                    "photoUrl" to optionalPhoto,
-                    "defaultTeamName" to optionalTeam,
-                    "defaultPlayerNames" to playersList,
-                    "updatedAt" to FieldValue.serverTimestamp()
-                ).filterValues { it != null }
-                docRef.update(updates).await()
-            } else {
-                val data = mutableMapOf<String, Any?>(
-                    "userId" to uid,
-                    "displayName" to displayName,
-                    "email" to optionalEmail,
-                    "photoUrl" to optionalPhoto,
-                    "defaultTeamName" to optionalTeam,
-                    "defaultPlayerNames" to playersList,
-                    "createdAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                ).filterValues { it != null }
-                docRef.set(data, SetOptions.merge()).await()
+            val updatePayload: Map<String, Any> = buildMap {
+                put("displayName", displayName)
+                if (optionalEmail != null) put("email", optionalEmail)
+                if (optionalPhoto != null) put("photoUrl", optionalPhoto)
+                put("defaultTeamName", optionalTeam)
+                put("defaultPlayerNames", playersList)
+                put("updatedAt", FieldValue.serverTimestamp())
             }
+
+            val exists = if (uid in knownRemoteProfileUids) {
+                true
+            } else {
+                docRef.get().await().exists().also { if (it) knownRemoteProfileUids.add(uid) }
+            }
+
+            if (exists) {
+                try {
+                    docRef.update(updatePayload).await()
+                } catch (e: FirebaseFirestoreException) {
+                    if (e.code == FirebaseFirestoreException.Code.NOT_FOUND) {
+                        knownRemoteProfileUids.remove(uid)
+                        createUserProfile(docRef, uid, updatePayload)
+                    } else throw e
+                }
+            } else {
+                createUserProfile(docRef, uid, updatePayload)
+            }
+
             _status.update { it.copy(isConnected = true, lastError = null) }
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -137,90 +153,58 @@ class CloudSyncManager(context: Context) {
         }
     }
 
+    private suspend fun createUserProfile(
+        docRef: com.google.firebase.firestore.DocumentReference,
+        uid: String,
+        basePayload: Map<String, Any>
+    ) {
+        val createData = basePayload.toMutableMap().apply {
+            put("userId", uid)
+            put("createdAt", FieldValue.serverTimestamp())
+        }
+        docRef.set(createData, SetOptions.merge()).await()
+        knownRemoteProfileUids.add(uid)
+    }
+
     /**
-     * Uploads or updates a single lobby (without binary screenshots) under /users/{uid}/lobbies/{lobbyId}.
-     * Preserves immutable userId and createdAt on update.
+     * Uploads or updates a single lobby under /users/{uid}/lobbies/{lobbyId}.
+     * Skips pre-write GET reads whenever doc existence is already cached from snapshots/pull.
      */
     suspend fun upsertLobby(
         uid: String,
-        lobby: ScrimLobby
+        lobby: ScrimLobby,
+        forceKnownExists: Boolean? = null
     ): Result<Unit> {
         val docId = safeId(lobby.id)
+        val cacheKey = "$uid/$docId"
         val path = "users/$uid/lobbies/$docId"
         val db = requireFirestore() ?: return Result.failure(IllegalStateException("Cloud sync unavailable"))
         return try {
             val docRef = lobbiesColRef(db, uid).document(docId)
-            val snap = docRef.get().await()
-
-            val matchMaps = lobby.matches
-                .sortedBy { it.matchNumber }
-                .take(30)
-                .map { m ->
-                    val map = mutableMapOf<String, Any>(
-                        "id" to m.id.take(128),
-                        "matchNumber" to m.matchNumber.coerceIn(1, 30),
-                        "mapName" to m.mapName.ifBlank { "Bermuda" }.take(60),
-                        "rank" to m.rank.coerceIn(1, 12),
-                        "kills" to m.kills.coerceAtLeast(0),
-                        "placementPoints" to m.placementPoints.coerceAtLeast(0),
-                        "killPoints" to m.killPoints.coerceAtLeast(0),
-                        "totalPoints" to m.totalPoints.coerceAtLeast(0),
-                        "notes" to m.notes.take(400),
-                        "timestamp" to m.timestamp.coerceAtLeast(0L)
-                    )
-                    m.screenshotFileName?.takeIf { it.isNotBlank() }?.let {
-                        map["screenshotFileName"] = it.take(160)
-                    }
-                    map
-                }
-
-            val cleanPlayers = lobby.playerNames.map { it.trim() }.filter { it.isNotBlank() }.take(8)
+            val updateFields = buildLobbyUpdateFields(lobby)
             val cleanStanding = lobby.overallStanding?.coerceIn(1, 12)
 
-            if (snap.exists()) {
-                val updates = mutableMapOf<String, Any>(
-                    "dateIso" to lobby.dateIso.ifBlank { "2026-01-01" }.take(20),
-                    "lobbyName" to lobby.lobbyName.ifBlank { lobby.displayRecordName }.take(120),
-                    "teamName" to lobby.teamName.ifBlank { "My Squad" }.take(100),
-                    "playerNames" to cleanPlayers,
-                    "organizer" to lobby.organizer.take(120),
-                    "slotNumber" to lobby.slotNumber.take(40),
-                    "timeLabel" to lobby.timeLabel.ifBlank { "6:00 PM" }.take(40),
-                    "plannedMatches" to lobby.plannedMatches.coerceIn(1, 20),
-                    "lobbyAccentKey" to lobby.lobbyAccentKey.ifBlank { "AUTO" }.take(30),
-                    "clientCreatedAt" to lobby.createdAt.coerceAtLeast(0L),
-                    "clientUpdatedAt" to lobby.updatedAt.coerceAtLeast(0L),
-                    "matches" to matchMaps,
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-                if (cleanStanding != null) {
-                    updates["overallStanding"] = cleanStanding
-                } else if (snap.contains("overallStanding")) {
-                    updates["overallStanding"] = FieldValue.delete()
-                }
-                docRef.update(updates).await()
+            val knownExists = forceKnownExists ?: if (cacheKey in knownRemoteLobbyIds) {
+                true
             } else {
-                val data = mutableMapOf<String, Any>(
-                    "userId" to uid,
-                    "dateIso" to lobby.dateIso.ifBlank { "2026-01-01" }.take(20),
-                    "lobbyName" to lobby.lobbyName.ifBlank { lobby.displayRecordName }.take(120),
-                    "teamName" to lobby.teamName.ifBlank { "My Squad" }.take(100),
-                    "playerNames" to cleanPlayers,
-                    "organizer" to lobby.organizer.take(120),
-                    "slotNumber" to lobby.slotNumber.take(40),
-                    "timeLabel" to lobby.timeLabel.ifBlank { "6:00 PM" }.take(40),
-                    "plannedMatches" to lobby.plannedMatches.coerceIn(1, 20),
-                    "lobbyAccentKey" to lobby.lobbyAccentKey.ifBlank { "AUTO" }.take(30),
-                    "clientCreatedAt" to lobby.createdAt.coerceAtLeast(0L),
-                    "clientUpdatedAt" to lobby.updatedAt.coerceAtLeast(0L),
-                    "matches" to matchMaps,
-                    "createdAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-                if (cleanStanding != null) {
-                    data["overallStanding"] = cleanStanding
+                docRef.get().await().exists().also { if (it) knownRemoteLobbyIds.add(cacheKey) }
+            }
+
+            if (knownExists) {
+                val updates = updateFields.toMutableMap().apply {
+                    if (cleanStanding != null) put("overallStanding", cleanStanding)
+                    else put("overallStanding", FieldValue.delete())
                 }
-                docRef.set(data).await()
+                try {
+                    docRef.update(updates).await()
+                } catch (e: FirebaseFirestoreException) {
+                    if (e.code == FirebaseFirestoreException.Code.NOT_FOUND) {
+                        knownRemoteLobbyIds.remove(cacheKey)
+                        createLobbyDoc(docRef, uid, cacheKey, updateFields, cleanStanding)
+                    } else throw e
+                }
+            } else {
+                createLobbyDoc(docRef, uid, cacheKey, updateFields, cleanStanding)
             }
 
             _status.update {
@@ -240,12 +224,69 @@ class CloudSyncManager(context: Context) {
         }
     }
 
+    private suspend fun createLobbyDoc(
+        docRef: com.google.firebase.firestore.DocumentReference,
+        uid: String,
+        cacheKey: String,
+        baseFields: Map<String, Any>,
+        cleanStanding: Int?
+    ) {
+        val createData = baseFields.toMutableMap().apply {
+            put("userId", uid)
+            put("createdAt", FieldValue.serverTimestamp())
+            if (cleanStanding != null) put("overallStanding", cleanStanding)
+        }
+        docRef.set(createData).await()
+        knownRemoteLobbyIds.add(cacheKey)
+    }
+
+    private fun buildLobbyUpdateFields(lobby: ScrimLobby): Map<String, Any> {
+        val matchMaps = lobby.matches
+            .sortedBy { it.matchNumber }
+            .take(30)
+            .map { m ->
+                buildMap<String, Any> {
+                    put("id", m.id.take(128))
+                    put("matchNumber", m.matchNumber.coerceIn(1, 30))
+                    put("mapName", m.mapName.ifBlank { "Bermuda" }.take(60))
+                    put("rank", m.rank.coerceIn(1, 12))
+                    put("kills", m.kills.coerceAtLeast(0))
+                    put("placementPoints", m.placementPoints.coerceAtLeast(0))
+                    put("killPoints", m.killPoints.coerceAtLeast(0))
+                    put("totalPoints", m.totalPoints.coerceAtLeast(0))
+                    put("notes", m.notes.take(400))
+                    put("timestamp", m.timestamp.coerceAtLeast(0L))
+                    m.screenshotFileName?.takeIf { it.isNotBlank() }?.let {
+                        put("screenshotFileName", it.take(160))
+                    }
+                }
+            }
+        val cleanPlayers = lobby.playerNames.map { it.trim() }.filter { it.isNotBlank() }.take(8)
+        return mapOf(
+            "dateIso" to lobby.dateIso.ifBlank { "2026-01-01" }.take(20),
+            "lobbyName" to lobby.lobbyName.ifBlank { lobby.displayRecordName }.take(120),
+            "teamName" to lobby.teamName.ifBlank { "My Squad" }.take(100),
+            "playerNames" to cleanPlayers,
+            "organizer" to lobby.organizer.take(120),
+            "slotNumber" to lobby.slotNumber.take(40),
+            "timeLabel" to lobby.timeLabel.ifBlank { "6:00 PM" }.take(40),
+            "plannedMatches" to lobby.plannedMatches.coerceIn(1, 20),
+            "lobbyAccentKey" to lobby.lobbyAccentKey.ifBlank { "AUTO" }.take(30),
+            "clientCreatedAt" to lobby.createdAt.coerceAtLeast(0L),
+            "clientUpdatedAt" to lobby.updatedAt.coerceAtLeast(0L),
+            "matches" to matchMaps,
+            "updatedAt" to FieldValue.serverTimestamp()
+        )
+    }
+
     suspend fun deleteLobby(uid: String, lobbyId: String): Result<Unit> {
         val docId = safeId(lobbyId)
+        val cacheKey = "$uid/$docId"
         val path = "users/$uid/lobbies/$docId"
         val db = requireFirestore() ?: return Result.failure(IllegalStateException("Cloud sync unavailable"))
         return try {
             lobbiesColRef(db, uid).document(docId).delete().await()
+            knownRemoteLobbyIds.remove(cacheKey)
             _status.update {
                 it.copy(
                     lastSyncMillis = System.currentTimeMillis(),
@@ -268,7 +309,10 @@ class CloudSyncManager(context: Context) {
         val db = requireFirestore() ?: return Result.failure(IllegalStateException("Cloud sync unavailable"))
         return try {
             val snapshot = lobbiesColRef(db, uid).get().await()
-            val lobbies = snapshot.documents.mapNotNull { decodeLobby(it) }
+            val lobbies = snapshot.documents.mapNotNull { doc ->
+                knownRemoteLobbyIds.add("$uid/${doc.id}")
+                decodeLobby(doc)
+            }
             _status.update {
                 it.copy(
                     syncedLobbyCount = lobbies.size,
@@ -287,42 +331,21 @@ class CloudSyncManager(context: Context) {
         }
     }
 
-    suspend fun pushAllLocalLobbies(uid: String, lobbies: List<ScrimLobby>): Result<Int> {
-        if (lobbies.isEmpty()) {
-            _status.update { it.copy(lastSyncMillis = System.currentTimeMillis(), isConnected = true, lastError = null) }
-            return Result.success(0)
-        }
-        var pushed = 0
-        for (lobby in lobbies) {
-            val res = upsertLobby(uid, lobby)
-            if (res.isSuccess) pushed++
-        }
-        _status.update {
-            it.copy(
-                syncedLobbyCount = maxOf(it.syncedLobbyCount, pushed),
-                lastSyncMillis = System.currentTimeMillis()
-            )
-        }
-        return Result.success(pushed)
-    }
-
     /**
-     * Full two-way sync: updates user profile, pulls cloud lobbies, reports them for local merge,
-     * and pushes any local lobbies that are missing or newer in cloud.
+     * Full two-way sync serialized via [fullSyncMutex] with bounded parallel uploads (max 4 in-flight).
      */
     suspend fun performFullSync(
         user: FirebaseUser,
         settings: AppSettings,
         localLobbies: List<ScrimLobby>,
         onMergeCloudLobbies: suspend (List<ScrimLobby>) -> Int
-    ): Result<String> {
+    ): Result<String> = fullSyncMutex.withLock {
         val uid = user.uid
         _status.update { it.copy(isSyncing = true, lastError = null) }
-        return try {
+        try {
             syncUserProfile(user, settings)
 
-            val cloudResult = pullAllCloudLobbies(uid)
-            val cloudLobbies = cloudResult.getOrThrow()
+            val cloudLobbies = pullAllCloudLobbies(uid).getOrThrow()
             val cloudById = cloudLobbies.associateBy { safeId(it.id) }
 
             val toPush = localLobbies.filter { local ->
@@ -330,8 +353,18 @@ class CloudSyncManager(context: Context) {
                 remote == null || local.updatedAt > remote.updatedAt
             }
 
-            for (lobby in toPush) {
-                upsertLobby(uid, lobby)
+            if (toPush.isNotEmpty()) {
+                val semaphore = Semaphore(4)
+                coroutineScope {
+                    toPush.map { lobby ->
+                        async {
+                            semaphore.withPermit {
+                                val remoteExists = cloudById.containsKey(safeId(lobby.id))
+                                upsertLobby(uid, lobby, forceKnownExists = remoteExists)
+                            }
+                        }
+                    }.awaitAll()
+                }
             }
 
             val mergedFromCloud = onMergeCloudLobbies(cloudLobbies)
@@ -365,12 +398,15 @@ class CloudSyncManager(context: Context) {
      * Real-time Firestore listener for lobbies owned by [uid].
      */
     fun observeCloudLobbies(uid: String): Flow<List<ScrimLobby>> {
-        val db = requireFirestore() ?: return kotlinx.coroutines.flow.emptyFlow()
+        val db = requireFirestore() ?: return emptyFlow()
         val path = "users/$uid/lobbies"
         return lobbiesColRef(db, uid)
             .snapshots()
             .map { snapshot ->
-                val list = snapshot.documents.mapNotNull { decodeLobby(it) }
+                val list = snapshot.documents.mapNotNull { doc ->
+                    knownRemoteLobbyIds.add("$uid/${doc.id}")
+                    decodeLobby(doc)
+                }
                 _status.update {
                     it.copy(
                         syncedLobbyCount = list.size,
@@ -391,7 +427,6 @@ class CloudSyncManager(context: Context) {
             }
     }
 
-    @Suppress("UNCHECKED_CAST")
     private fun decodeLobby(doc: DocumentSnapshot): ScrimLobby? {
         if (!doc.exists()) return null
         val data = doc.data ?: return null
@@ -445,6 +480,8 @@ class CloudSyncManager(context: Context) {
     }
 
     fun clearStatusOnSignOut() {
+        knownRemoteLobbyIds.clear()
+        knownRemoteProfileUids.clear()
         _status.value = CloudSyncStatus()
     }
 }
